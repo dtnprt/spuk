@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 
 use anyhow::{Context, Result, bail};
+use crossterm::terminal;
 use portable_pty::MasterPty;
 use rustix::process::{Pid, Signal, kill_process};
 use signal_hook::consts::{SIGHUP, SIGTERM, SIGWINCH};
@@ -234,6 +235,35 @@ pub fn default_shell() -> OsString {
     std::env::var_os("SHELL")
         .filter(|shell| !shell.is_empty())
         .unwrap_or_else(|| "/bin/sh".into())
+}
+
+/// Output of a Unix pseudo terminal is passed on as it is.
+pub fn clean_output(bytes: Vec<u8>) -> Vec<u8> {
+    bytes
+}
+
+/// Unix terminals understand escape sequences anyway.
+pub fn enable_ansi() {}
+
+/// Raw mode. Restores the terminal on the way out, also after errors.
+pub struct RawMode;
+
+impl RawMode {
+    pub fn enable() -> io::Result<Self> {
+        terminal::enable_raw_mode()?;
+        Ok(Self)
+    }
+}
+
+impl Drop for RawMode {
+    fn drop(&mut self) {
+        let _ = terminal::disable_raw_mode();
+    }
+}
+
+/// Keyboard input.
+pub fn input() -> io::Stdin {
+    io::stdin()
 }
 
 fn watch(signals: &[i32], mut on_signal: impl FnMut() + Send + 'static) -> io::Result<()> {

@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use crossterm::terminal;
 
 use crate::keys::{PREFIX, split_prefix};
-use crate::overlay::{Outcome, Overlay, table};
+use crate::overlay::{Outcome, Overlay, listing, table};
 use crate::picker::pick;
 use crate::platform::{self, Nesting, Stream};
 use crate::protocol::Message;
@@ -21,22 +21,6 @@ use crate::title::Title;
 
 /// The status line is hidden for now: it scrolls away with the scrollback.
 const STATUS_LINE: bool = false;
-
-/// Restores the terminal on the way out, also after errors.
-struct RawMode;
-
-impl RawMode {
-    fn enable() -> io::Result<Self> {
-        terminal::enable_raw_mode()?;
-        Ok(Self)
-    }
-}
-
-impl Drop for RawMode {
-    fn drop(&mut self) {
-        let _ = terminal::disable_raw_mode();
-    }
-}
 
 /// The size the shell sees: without the status line, if there is one.
 fn child_size() -> io::Result<(u16, u16)> {
@@ -207,6 +191,15 @@ pub fn quit(wanted: &str) -> Result<u8> {
 
 pub fn list() -> Result<u8> {
     let sessions = session::all()?;
+    if io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
+        let current = match platform::nesting() {
+            Nesting::Inside(id) => Some(id),
+            _ => None,
+        };
+        let cols = terminal::size().map_or(80, |(cols, _)| cols);
+        show(listing(&sessions, current.as_deref(), cols).as_bytes())?;
+        return Ok(0);
+    }
     if sessions.is_empty() {
         println!("No sessions.");
         return Ok(0);
@@ -633,7 +626,7 @@ impl Client {
 fn attach(id: &str, fresh: bool) -> Result<u8> {
     let (events, receiver) = mpsc::sync_channel(64);
     let link = Link::open(id, 0, &events)?;
-    let raw = RawMode::enable()?;
+    let raw = platform::RawMode::enable()?;
 
     // The terminal has to be restored even if spuk is terminated.
     let terminating = events.clone();
@@ -646,7 +639,7 @@ fn attach(id: &str, fresh: bool) -> Result<u8> {
     })?;
     let typed = events.clone();
     thread::spawn(move || {
-        let mut stdin = io::stdin().lock();
+        let mut stdin = platform::input();
         let mut buffer = [0; 4096];
         loop {
             match stdin.read(&mut buffer) {

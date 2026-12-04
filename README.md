@@ -2,11 +2,21 @@
 
 # spuk
 
+**Website:** <https://dtnprt.github.io/spuk/>
+
 Terminal sessions that stay alive: attach, detach, list and kill with the handling of GNU screen, plus a small overlay. A new implementation in Rust, inspired by [zmx](https://github.com/neurosnap/zmx).
 
-This is a pre-release for Linux.
+This is a pre-release for Linux. Windows support is new, see [Windows](docs/windows.md).
 
 ## Installation
+
+On Linux (x86_64), without root, into `~/.local/bin`:
+
+```bash
+curl -fsSL https://dtnprt.github.io/spuk/install.sh | sh
+```
+
+[install.sh](install.sh) downloads the newest release and checks its SHA-256 sum. `SPUK_VERSION` and `SPUK_INSTALL_DIR` choose another version or directory. To remove spuk again, delete `~/.local/bin/spuk`.
 
 The archive from the [releases](https://github.com/dtnprt/spuk/releases) contains a statically linked binary for Linux (x86_64):
 
@@ -14,6 +24,8 @@ The archive from the [releases](https://github.com/dtnprt/spuk/releases) contain
 tar xzf spuk-*-x86_64-linux.tar.gz
 install -Dm755 spuk-*-x86_64-linux/spuk ~/.local/bin/spuk
 ```
+
+The [releases](https://github.com/dtnprt/spuk/releases) also have a `.deb` for Debian and Ubuntu and a zip with `spuk.exe` for Windows (x86_64).
 
 On Arch Linux and Manjaro, [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) builds a package:
 

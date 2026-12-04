@@ -27,6 +27,8 @@
 - **NR:** every session gets the smallest free number, starting at 1, and keeps it. It can be used instead of the name with `-r`, `-d` and `-S … -X quit`.
 - **PID and COMMAND:** the foreground process of the session, the command cut to 50 characters.
 
+On a terminal the list appears in a box with the Monokai colours, and the session you call it from is marked `current`. Redirected output, or with `NO_COLOR` set, it is the plain table shown above.
+
 ## Commands
 
 The session ends with the command. The command is started directly, not through a shell: aliases, pipes and the like need something like `spuk sh -c '…'`.

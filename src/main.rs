@@ -17,6 +17,7 @@ use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 
 const VERSION: &str = concat!("spuk ", env!("CARGO_PKG_VERSION"));
+const WEBSITE: &str = "https://dtnprt.github.io/spuk/";
 
 const HELP: &str = "\
 Usage:
@@ -57,6 +58,7 @@ fn show(text: &str) -> anyhow::Result<u8> {
 }
 
 fn main() -> ExitCode {
+    platform::enable_ansi();
     let command = match cli::parse(std::env::args_os().skip(1)) {
         Ok(command) => command,
         Err(message) => {
@@ -66,8 +68,8 @@ fn main() -> ExitCode {
     };
     let result = match command {
         cli::Command::New { name, command } => client::new_session(name, &command),
-        cli::Command::Help => show(&[VERSION, "\n\n", HELP].concat()),
-        cli::Command::Version => show(&[VERSION, "\n"].concat()),
+        cli::Command::Help => show(&[VERSION, "\n", WEBSITE, "\n\n", HELP].concat()),
+        cli::Command::Version => show(&[VERSION, "\n", WEBSITE, "\n"].concat()),
         cli::Command::List => client::list(),
         cli::Command::Resume { name, detach } => client::resume(name, detach),
         cli::Command::ResumeOrNew { name, detach } => client::resume_or_new(&name, detach),

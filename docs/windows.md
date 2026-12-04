@@ -1,39 +1,45 @@
 # Windows
 
-**Result:** feasible with the same structure (daemon and client). The platform dependent parts belong into modules of their own.
+spuk runs on Windows with the same structure as on Linux: one daemon per session, and a client in your console. This is new and less tried out than the Linux version.
 
-## Checked on 2026-12-04
+## Requirements
 
-A test program with `portable-pty` 0.9.0, `interprocess` 2.4.11, `vt100` 0.18.1, `crossterm` and `ratatui` (as a dependency only):
+- Windows 10 1809 or later (for ConPTY and Unix domain sockets)
+- A terminal that understands escape sequences and 24 bit colours, such as Windows Terminal
 
-- `cargo check --target x86_64-pc-windows-gnu`: successful
-- `cargo build` for this target: fails on the development machine because `x86_64-w64-mingw32-dlltool` is missing
-- Not checked: linking and running, neither under Wine nor on Windows
+## Installation
 
-## Differences
-
-| Topic | Linux | Windows |
-|---|---|---|
-| pseudo terminal | PTY | ConPTY (Windows 10 1809 or later) via `portable-pty` |
-| IPC | Unix socket | named pipe via `interprocess` |
-| session list | socket directory | pipes with a fixed prefix or registry files in `%LOCALAPPDATA%\spuk` |
-| access protection | directory permissions | an ACL on the pipe, current user only |
-| daemon | `fork`/`setsid` | separate process with `DETACHED_PROCESS` |
-| resizing | `SIGWINCH` | console events |
-| default shell | `$SHELL` | `pwsh`, otherwise `powershell` or `cmd` |
-
-## Risks
-
-- Over SSH or in some terminals a job object may take the daemon down on disconnect. Test early.
-- ConPTY re-encodes output; scrollback and restoring may differ.
-- `Ctrl+A` is partly taken in PSReadLine; `Ctrl+A`, `a` passes it through.
+Each release has a zip with `spuk.exe`. It needs no further libraries; put it into a directory in your `PATH`.
 
 ## Building
 
-- Cross build on Linux: install `mingw-w64-gcc`, `rustup target add x86_64-pc-windows-gnu`, then `cargo build --release --target x86_64-pc-windows-gnu`
-- MSVC target: natively on Windows or in CI on a Windows runner (recommended, because it can be tested there too)
+Natively, with Rust (MSVC toolchain) and the C++ workload of the Visual Studio Build Tools:
 
-## Consequences for the design
+```
+cargo install --git https://github.com/dtnprt/spuk
+```
 
-- Windows uses `portable-pty` and `interprocess`.
-- Permissions, daemon start and resizing live in platform modules from the start, see [Architecture](architecture.md#modules).
+## Tested
+
+On Windows 11 (build 26300) with the MSVC toolchain, through pseudo consoles and over SSH: unit tests and the tests in `tests/windows.rs`, and a session surviving a cut SSH connection.
+
+Not tested yet: how it looks and feels in Windows Terminal or the classic console window, older versions of Windows, the GNU toolchain (its bundled tools are not enough to build).
+
+## Differences from Linux
+
+| Topic | Linux | Windows |
+|---|---|---|
+| pseudo terminal | PTY | ConPTY |
+| IPC | Unix socket | Unix socket via `uds_windows` |
+| socket directory | `$XDG_RUNTIME_DIR/spuk` | `%LOCALAPPDATA%\spuk` |
+| access protection | directory mode `0700` | permissions of the user profile |
+| daemon | `setsid` | `DETACHED_PROCESS`, leaving the job if allowed |
+| resizing | `SIGWINCH` | the size is checked five times a second |
+| default shell | `$SHELL` | `pwsh`, `powershell` or `cmd` |
+
+## Limitations
+
+- `-ls` shows the command and PID the session was started with, not what is running in the foreground.
+- Killing a session terminates its shell at once.
+- ConPTY asks the terminal for a keyboard encoding of its own. spuk drops that request, because `Ctrl+A` would go unnoticed. Programs that depend on key combinations ordinary escape sequences cannot express may miss them.
+- ConPTY re-encodes output; scrollback and restoring may differ from Linux.

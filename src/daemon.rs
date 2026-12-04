@@ -36,6 +36,8 @@ struct State {
     attach_count: u64,
     /// Resolves once the last message to the client has been written.
     writer_done: Option<Receiver<()>>,
+    /// Resolves once that client has closed its connection.
+    client_gone: Option<Receiver<()>>,
 }
 
 struct Session {
@@ -122,6 +124,7 @@ fn serve(claim: Claim, name: String, rows: u16, cols: u16, argv: &[OsString]) ->
             backlog: Vec::new(),
             attach_count: 0,
             writer_done: None,
+            client_gone: None,
         }),
         input: Mutex::new(pair.master.take_writer()?),
         master: Mutex::new(pair.master),
@@ -169,15 +172,27 @@ fn serve(claim: Claim, name: String, rows: u16, cols: u16, argv: &[OsString]) ->
         thread::sleep(Duration::from_millis(10));
     }
 
-    let (client, writer_done) = {
+    let (client, writer_done, client_gone) = {
         let mut state = session.state.lock().unwrap();
-        (state.client.take(), state.writer_done.take())
+        (
+            state.client.take(),
+            state.writer_done.take(),
+            state.client_gone.take(),
+        )
     };
-    if let Some(client) = client {
+    if let Some(client) = &client {
         let _ = client.sender.send(Message::Exit(code));
     }
+    let attached = client.is_some();
+    // Without its sender the writer ends after the last message.
+    drop(client.map(|client| client.sender));
     if let Some(done) = writer_done {
         let _ = done.recv_timeout(Duration::from_secs(2));
+    }
+    // Exiting while the client still reads can discard what it has not read
+    // yet, notably on Windows. So the client closes first.
+    if attached && let Some(gone) = client_gone {
+        let _ = gone.recv_timeout(Duration::from_secs(2));
     }
     Ok(())
 }
@@ -188,7 +203,7 @@ fn forward_output(session: &Session, mut reader: Box<dyn Read + Send>) {
     loop {
         let bytes = match reader.read(&mut buffer) {
             Ok(0) => break,
-            Ok(n) => splitter.push(&buffer[..n]),
+            Ok(n) => platform::clean_output(splitter.push(&buffer[..n])),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         };
@@ -262,6 +277,8 @@ fn attach(session: &Session, mut stream: Stream, rows: u16, cols: u16) {
     };
     let (sender, messages) = mpsc::sync_channel::<Message>(64);
     let (done, writer_done) = mpsc::channel();
+    // Dropped on return, that is once the client has closed the connection.
+    let (_connected, client_gone) = mpsc::channel::<()>();
     let (id, initial, fullscreen) = {
         let mut state = session.state.lock().unwrap();
         if state.client.is_some() {
@@ -284,6 +301,7 @@ fn attach(session: &Session, mut stream: Stream, rows: u16, cols: u16) {
             stream: control,
         });
         state.writer_done = Some(writer_done);
+        state.client_gone = Some(client_gone);
         (id, initial, id > 1 && state.terminal.fullscreen())
     };
     thread::spawn(move || {

@@ -677,6 +677,16 @@ fn htop_survives_menu_and_detach() {
 }
 
 #[test]
+fn the_list_is_coloured_on_a_terminal_only() {
+    let runtime = Runtime::new("m");
+    assert_eq!(runtime.list(), "No sessions.\n");
+    let mut terminal = runtime.spuk(&["-ls"]);
+    terminal.expect("48;2;39;40;34");
+    terminal.expect("No sessions.");
+    assert_eq!(terminal.exit_code(), 0);
+}
+
+#[test]
 fn help_and_version_show_the_logo_on_a_terminal() {
     let runtime = Runtime::new("l");
     let version = concat!("spuk ", env!("CARGO_PKG_VERSION"));
@@ -692,7 +702,8 @@ fn help_and_version_show_the_logo_on_a_terminal() {
         .arg("-v")
         .output()
         .unwrap();
-    assert_eq!(piped.stdout, format!("{version}\n").as_bytes());
+    let website = "https://dtnprt.github.io/spuk/";
+    assert_eq!(piped.stdout, format!("{version}\n{website}\n").as_bytes());
 }
 
 #[test]

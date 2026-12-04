@@ -7,6 +7,7 @@ use crossterm::terminal;
 
 use crate::keys::{Key, next_key};
 use crate::overlay::{fit, table, window};
+use crate::platform;
 use crate::session::Info;
 use crate::theme::{CYAN, HIGHLIGHT, PINK, STRONG, paint};
 
@@ -19,10 +20,8 @@ pub fn pick(sessions: &[Info]) -> Result<Option<String>> {
             numbers.join(", ")
         );
     }
-    terminal::enable_raw_mode()?;
-    let chosen = run(sessions);
-    terminal::disable_raw_mode()?;
-    chosen
+    let _raw = platform::RawMode::enable()?;
+    run(sessions)
 }
 
 fn run(sessions: &[Info]) -> Result<Option<String>> {
@@ -35,7 +34,7 @@ fn run(sessions: &[Info]) -> Result<Option<String>> {
     let header = lines.remove(0);
     let (mut selected, mut drawn) = (0, 0);
     let mut stdout = io::stdout();
-    let mut stdin = io::stdin().lock();
+    let mut stdin = platform::input();
     let mut buffer = [0; 64];
     loop {
         let (cols, rows) = terminal::size()?;

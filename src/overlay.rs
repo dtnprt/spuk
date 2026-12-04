@@ -482,6 +482,56 @@ pub fn table(sessions: &[Info], state: impl Fn(&Info) -> &'static str) -> Vec<St
     lines
 }
 
+/// The list of `-ls` on a terminal: the box and colours of the overlay.
+/// `current` is the session the call comes from.
+pub fn listing(sessions: &[Info], current: Option<&str>, cols: u16) -> String {
+    let name_width = sessions
+        .iter()
+        .map(|s| width(&s.name))
+        .fold("NAME".len(), usize::max)
+        .min(24);
+    let name = |text: &str| format!("{}  ", column(text, name_width));
+    let mut lines: Vec<Vec<Part>> = vec![vec![(
+        CYAN,
+        format!("  NR  {}    PID  {:<9}  COMMAND ", name("NAME"), "STATE"),
+    )]];
+    lines.extend(sessions.iter().map(|s| {
+        let (style, state) = if current == Some(s.id.as_str()) {
+            (GREEN, "current")
+        } else if s.attached {
+            (ORANGE, "attached")
+        } else {
+            (COMMENT, "detached")
+        };
+        let pid = match s.pid {
+            0 => "-".to_owned(),
+            pid => pid.to_string(),
+        };
+        vec![
+            (PURPLE, format!("{:>4}  ", s.number_text())),
+            (STRONG, name(&s.name)),
+            (TEXT, format!("{pid:>7}  ")),
+            (style, format!("{state:<9}  ")),
+            (YELLOW, format!("{} ", shorten(&s.command))),
+        ]
+    }));
+    if sessions.is_empty() {
+        lines = vec![vec![(TEXT, "  No sessions. ".to_owned())]];
+    }
+    let widest = lines
+        .iter()
+        .map(|parts| parts.iter().map(|(_, text)| width(text)).sum())
+        .max()
+        .unwrap_or(0);
+    let inner = widest
+        .max(24)
+        .min(usize::from(cols).saturating_sub(2).max(1));
+    let mut out = vec![border('╭', " SPUK ", '╮', inner)];
+    out.extend(lines.iter().map(|parts| boxed(parts, inner, BACKGROUND)));
+    out.push(border('╰', "", '╯', inner));
+    out.join("\n") + "\n"
+}
+
 /// The visible part of a list with the choice marked.
 pub fn window(entries: &[String], selected: usize, room: usize) -> Vec<String> {
     let first = (selected + 1).saturating_sub(room);
@@ -526,6 +576,34 @@ mod tests {
 
     const DOWN: &[u8] = b"\x1b[B";
     const RIGHT: &[u8] = b"\x1b[C";
+
+    #[test]
+    fn the_listing_is_a_box_with_aligned_columns() {
+        let sessions = vec![info("1", "a"), info("2", "a rather long name 漢字")];
+        let plain = |cols| -> Vec<String> {
+            listing(&sessions, Some("2"), cols)
+                .lines()
+                .map(|line| {
+                    let mut parts = line.split('\x1b');
+                    let first = parts.next().unwrap().to_owned();
+                    parts.fold(first, |text, part| {
+                        text + part.split_once('m').map_or("", |(_, rest)| rest)
+                    })
+                })
+                .collect()
+        };
+        let lines = plain(100);
+        assert!(
+            lines.iter().all(|line| width(line) == width(&lines[0])),
+            "{lines:#?}"
+        );
+        let column = |line: &str, word: &str| width(&line[..line.find(word).unwrap()]);
+        assert_eq!(column(&lines[1], "STATE"), column(&lines[2], "detached"));
+        assert_eq!(column(&lines[1], "COMMAND"), column(&lines[3], "sh"));
+        assert!(lines[3].contains("current"));
+        assert!(plain(30).iter().all(|line| width(line) == 30));
+        assert!(listing(&[], None, 80).contains("No sessions."));
+    }
 
     #[test]
     fn shortcuts() {

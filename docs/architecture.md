@@ -2,7 +2,7 @@
 
 ## Processes
 
-- **Daemon (one per session):** holds PTY and shell, keeps track of the terminal state and listens on a Unix socket.
+- **Daemon (one per session):** holds PTY and shell, keeps track of the terminal state and listens on a Unix socket (on Windows too).
 - **Client:** puts the terminal into raw mode, passes input and output through and watches for `Ctrl+A`. The overlay runs in the client; switching sessions is a reconnect.
 
 ## Sockets
@@ -36,11 +36,11 @@ Binary messages: type, length, payload.
 - `unicode-width`: alignment of the overlay
 - an argument parser of our own because of screen switches such as `-ls`
 
-For Windows, `interprocess` is planned for named pipes, see [Windows](windows.md).
+On Windows, `uds_windows` provides the Unix sockets and `windows-sys` the system calls, see [Windows](windows.md).
 
 ## Modules
 
-Platform specifics are separated from the start. Outside `platform/` there is no `#[cfg(unix)]` or `#[cfg(windows)]` (the integration tests are Unix only).
+Platform specifics are separated from the start. Outside `platform/` there is no `#[cfg(unix)]` or `#[cfg(windows)]` (each platform has integration tests of its own).
 
     src/
       main.rs
@@ -65,12 +65,10 @@ Platform specifics are separated from the start. Outside `platform/` there is no
 | Task in `platform` | Unix | Windows |
 |---|---|---|
 | start the daemon detached | `setsid` | `DETACHED_PROCESS` |
-| IPC addresses and session list | socket directory | pipe names |
-| access protection | directory permissions | ACL |
-| report size changes | `SIGWINCH` | console events |
+| IPC addresses and session list | socket directory | socket directory |
+| access protection | directory permissions | user profile permissions |
+| report size changes | `SIGWINCH` | polling |
 | default shell | `$SHELL` | `pwsh`, `powershell`, `cmd` |
-
-`windows.rs` is only a placeholder until milestone 7.
 
 ## Overlay
 

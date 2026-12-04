@@ -8,11 +8,10 @@
 //! - `end_process(pid, force)`
 //! - `default_shell()`, `foreground_command(pty)`
 //! - `watch_resize(FnMut())`, `watch_terminate(FnMut())`
+//! - `enable_ansi()`, `RawMode::enable()`, `input() -> impl Read`, `clean_output(bytes)`
 
 /// Whether this process itself runs inside a session.
 #[derive(Debug, PartialEq)]
-// The Windows placeholder does not recognise sessions yet.
-#[cfg_attr(windows, allow(dead_code))]
 pub enum Nesting {
     Outside,
     Inside(String),

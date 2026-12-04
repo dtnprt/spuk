@@ -108,9 +108,17 @@ pub fn switch_client(from: &str, to: &str, fresh: bool) -> Result<bool> {
 
 /// Ends the session and waits until it is gone.
 pub fn kill(id: &str) -> Result<()> {
-    // The daemon closes the connection by exiting.
+    // The daemon closes the connection by exiting. Windows reports that as a
+    // reset.
     match request(id, &Message::Kill)?.1 {
-        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+            ) =>
+        {
+            Ok(())
+        }
         _ => bail!("the session does not respond"),
     }
 }
