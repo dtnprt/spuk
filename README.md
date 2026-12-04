@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/spuk-logo.svg" alt="spuk" width="410"></p>
+
 # spuk
 
 Terminal sessions that stay alive: attach, detach, list and kill with the handling of GNU screen, plus a small overlay. A new implementation in Rust, inspired by [zmx](https://github.com/neurosnap/zmx).
@@ -46,7 +48,8 @@ cargo install --git https://github.com/dtnprt/spuk
 | `spuk -R name` | attach, or create (`-d -R` takes over) |
 | `spuk -d name` | detach from outside |
 | `spuk -S name -X quit` | end a session |
-| `spuk --version` | print the version |
+| `spuk -h`, `spuk --help` | show the help |
+| `spuk -v`, `spuk --version` | show the version |
 
 ## Keys inside a session
 

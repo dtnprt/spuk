@@ -13,6 +13,8 @@ pub enum Command {
         name: Option<String>,
         command: Vec<OsString>,
     },
+    /// Print how to call spuk.
+    Help,
     /// Print the version.
     Version,
     /// List sessions.
@@ -53,6 +55,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     };
     Ok(match args.as_slice() {
         [] => new(None, 0),
+        ["-h" | "-help" | "--help"] => Command::Help,
         ["-v" | "--version"] => Command::Version,
         ["-ls"] => Command::List,
         ["-r"] => resume(None, false),
@@ -114,6 +117,8 @@ mod tests {
         );
         assert_eq!(parse_str(&["-ls"]), Ok(Command::List));
         assert_eq!(parse_str(&["--version"]), Ok(Command::Version));
+        assert_eq!(parse_str(&["-h"]), Ok(Command::Help));
+        assert_eq!(parse_str(&["--help"]), Ok(Command::Help));
         assert_eq!(
             parse_str(&["-r", "x"]),
             Ok(Command::Resume {

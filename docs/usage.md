@@ -15,7 +15,8 @@
 | `spuk -d -R name` | like `-R`, but takes over a session attached elsewhere |
 | `spuk -d name` | detach a session from outside |
 | `spuk -S name -X quit` | kill a session |
-| `spuk -v`, `spuk --version` | print the version |
+| `spuk -h`, `spuk --help` | show the logo and the help |
+| `spuk -v`, `spuk --version` | show the logo and the version; redirected, just the text |
 
 ## List
 

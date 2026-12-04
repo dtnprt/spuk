@@ -677,6 +677,25 @@ fn htop_survives_menu_and_detach() {
 }
 
 #[test]
+fn help_and_version_show_the_logo_on_a_terminal() {
+    let runtime = Runtime::new("l");
+    let version = concat!("spuk ", env!("CARGO_PKG_VERSION"));
+    for (switch, last) in [("-v", version), ("--help", "switch to session 1-9 or 10")] {
+        let mut terminal = runtime.spuk(&[switch]);
+        terminal.expect("\x1b[38;2;166;226;46m");
+        terminal.expect(version);
+        terminal.expect(last.strip_prefix(version).unwrap_or(last));
+        assert_eq!(terminal.exit_code(), 0);
+    }
+
+    let piped = std::process::Command::new(env!("CARGO_BIN_EXE_spuk"))
+        .arg("-v")
+        .output()
+        .unwrap();
+    assert_eq!(piped.stdout, format!("{version}\n").as_bytes());
+}
+
+#[test]
 fn pkgbuild_has_the_current_version() {
     let line = concat!("_version=", env!("CARGO_PKG_VERSION"), "\n");
     assert!(include_str!("../packaging/arch/PKGBUILD").contains(line));
