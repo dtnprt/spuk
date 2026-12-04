@@ -14,7 +14,7 @@ use rustix::process::{Pid, Signal, kill_process};
 use signal_hook::consts::{SIGHUP, SIGTERM, SIGWINCH};
 use signal_hook::iterator::Signals;
 
-use super::{Claim, Wanted};
+use super::{Claim, Nesting};
 use crate::cli::DAEMON_FLAG;
 
 pub type Listener = UnixListener;
@@ -83,76 +83,23 @@ fn try_listen(path: &Path) -> Result<Option<Listener>> {
     }
 }
 
-/// Der Socket, der eine Sessionnummer reserviert. Der Punkt hält ihn aus der
-/// Liste der Sessions heraus.
-fn number_path(number: u32) -> Result<PathBuf> {
-    Ok(socket_dir()?.join(format!(".n{number}")))
-}
-
-/// Belegt die kleinste freie Nummer und dazu den Namen.
-pub fn claim(wanted: Wanted) -> Result<Claim> {
-    if let Wanted::Exact(name) = &wanted
-        && name.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        bail!("reine Zahlen sind als Name den Sessionnummern vorbehalten");
-    }
-    for number in 0..10_000 {
-        let Some(reservation) = try_listen(&number_path(number)?)? else {
-            continue;
-        };
-        // Ältere Sessions heißen wie eine Nummer, ohne sie zu reservieren.
-        if connect(&number.to_string()).is_ok() {
-            release_number(number);
+/// Belegt die kleinste freie Nummer; der Socket heißt wie sie.
+pub fn claim() -> Result<Claim> {
+    for number in 1..10_000u32 {
+        let id = number.to_string();
+        // Eine Vorversion reservierte Nummern benannter Sessions so.
+        if connect_path(&socket_dir()?.join(format!(".n{number}"))).is_ok() {
             continue;
         }
-        let claimed = match &wanted {
-            Wanted::Numbered => try_listen(&socket_path(&number.to_string())?)
-                .map(|listener| listener.map(|listener| (number.to_string(), listener))),
-            Wanted::Exact(name) => listen(name).map(|listener| Some((name.clone(), listener))),
-            Wanted::Like(base) => listen_unique(base).map(Some),
-        };
-        match claimed {
-            Ok(Some((name, listener))) => {
-                // Verbindungen annehmen, sonst läuft die Warteschlange voll.
-                thread::spawn(move || reservation.incoming().for_each(drop));
-                return Ok(Claim {
-                    name,
-                    number,
-                    listener,
-                });
-            }
-            Ok(None) => release_number(number),
-            Err(error) => {
-                release_number(number);
-                return Err(error);
-            }
+        if let Some(listener) = try_listen(&socket_path(&id)?)? {
+            return Ok(Claim {
+                id,
+                number,
+                listener,
+            });
         }
     }
     bail!("keine freie Sessionnummer")
-}
-
-pub fn release_number(number: u32) {
-    if let Ok(path) = number_path(number) {
-        let _ = fs::remove_file(path);
-    }
-}
-
-fn listen(name: &str) -> Result<Listener> {
-    try_listen(&socket_path(name)?)?.with_context(|| format!("Session {name} existiert bereits"))
-}
-
-/// Belegt `base`, oder `base-2`, `base-3` und so weiter.
-fn listen_unique(base: &str) -> Result<(String, Listener)> {
-    for number in 1..10_000 {
-        let name = match number {
-            1 => base.to_owned(),
-            _ => format!("{base}-{number}"),
-        };
-        if let Some(listener) = try_listen(&socket_path(&name)?)? {
-            return Ok((name, listener));
-        }
-    }
-    bail!("kein freier Sessionname für {base}")
 }
 
 pub fn remove(name: &str) {
@@ -161,8 +108,8 @@ pub fn remove(name: &str) {
     }
 }
 
-/// Namen aller vorhandenen Session-Sockets.
-pub fn session_names() -> Result<Vec<String>> {
+/// Adressen aller vorhandenen Session-Sockets.
+pub fn session_ids() -> Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in fs::read_dir(socket_dir()?)? {
         if let Ok(name) = entry?.file_name().into_string()
@@ -182,9 +129,6 @@ pub fn spawn_daemon(
     session: Option<&str>,
     command: &[OsString],
 ) -> Result<String> {
-    if let Some(session) = session {
-        socket_path(session)?;
-    }
     let mut daemon = Command::new(std::env::current_exe()?)
         .args([DAEMON_FLAG, &rows.to_string(), &cols.to_string()])
         .arg(session.unwrap_or_default())
@@ -240,6 +184,50 @@ pub fn foreground_command(master: &dyn MasterPty) -> Option<(u32, String)> {
         u32::try_from(pid).ok()?,
         line.join(" ").trim_end().to_owned(),
     ))
+}
+
+/// Die Umgebung allein genügt nicht: Ein aus einer Session gestartetes
+/// Terminalfenster erbt sie, läuft aber nicht in der Session.
+pub fn nesting() -> Nesting {
+    let var = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
+    match (var("SPUK"), var("SPUK_NR"), var("SPUK_PID")) {
+        (None, None, _) => Nesting::Outside,
+        (_, Some(id), Some(pid)) => match pid.parse() {
+            Ok(pid) if descends_from(pid) => Nesting::Inside(id),
+            _ => Nesting::Outside,
+        },
+        _ => Nesting::Outdated,
+    }
+}
+
+/// Ist `ancestor` ein Vorfahre dieses Prozesses? Ohne `/proc` wird das
+/// angenommen.
+fn descends_from(ancestor: u32) -> bool {
+    if fs::metadata("/proc/self/stat").is_err() {
+        return true;
+    }
+    let mut pid = std::process::id();
+    while pid > 1 {
+        if pid == ancestor {
+            return true;
+        }
+        // Das Feld nach dem Zustand, hinter dem geklammerten Programmnamen.
+        let parent = fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| {
+                stat.rsplit_once(')')?
+                    .1
+                    .split_whitespace()
+                    .nth(1)?
+                    .parse()
+                    .ok()
+            });
+        let Some(parent) = parent else {
+            return false;
+        };
+        pid = parent;
+    }
+    false
 }
 
 pub fn default_shell() -> OsString {

@@ -1,6 +1,6 @@
 [package]
 name = "spuk"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 edition = "2024"
 license = "MIT"
 
@@ -8,6 +8,7 @@ license = "MIT"
 anyhow = "1.0.105"
 crossterm = "0.29.0"
 portable-pty = "0.9.0"
+unicode-width = "0.2.3"
 vt100 = "0.18.1"
 
 [target."cfg(unix)".dependencies]

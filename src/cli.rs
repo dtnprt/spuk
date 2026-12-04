@@ -17,6 +17,8 @@ pub enum Command {
     List,
     /// Wieder verbinden, auf Wunsch nach Trennen des anderen Clients.
     Resume { name: Option<String>, detach: bool },
+    /// Wieder verbinden, sonst unter diesem Namen neu anlegen.
+    ResumeOrNew { name: String, detach: bool },
     /// Von außen trennen.
     Detach(String),
     /// Session killen.
@@ -54,6 +56,14 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, String> {
         ["-r", name] => resume(Some(name), false),
         ["-d", "-r"] => resume(None, true),
         ["-d", "-r", name] => resume(Some(name), true),
+        ["-R", name] => Command::ResumeOrNew {
+            name: owned(name),
+            detach: false,
+        },
+        ["-d", "-R", name] => Command::ResumeOrNew {
+            name: owned(name),
+            detach: true,
+        },
         ["-d", name] => Command::Detach(owned(name)),
         ["-S", name, "-X", "quit"] => Command::Quit(owned(name)),
         ["-S", name] => new(Some(name), 2),
@@ -115,6 +125,13 @@ mod tests {
             })
         );
         assert_eq!(parse_str(&["-d", "x"]), Ok(Command::Detach("x".into())));
+        assert_eq!(
+            parse_str(&["-d", "-R", "x"]),
+            Ok(Command::ResumeOrNew {
+                name: "x".into(),
+                detach: true
+            })
+        );
         assert_eq!(
             parse_str(&["-S", "x", "-X", "quit"]),
             Ok(Command::Quit("x".into()))

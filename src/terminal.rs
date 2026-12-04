@@ -20,6 +20,8 @@ pub trait Terminal: Send {
     fn fullscreen(&self) -> bool;
     /// Sequenzen, die ein Terminal gleicher Größe in diesen Zustand bringen.
     fn snapshot(&mut self) -> Vec<u8>;
+    /// Zeichnet nur den sichtbaren Bildschirm neu.
+    fn redraw(&self) -> Vec<u8>;
 }
 
 fn nonzero(value: u16) -> NonZeroU16 {
@@ -64,6 +66,10 @@ impl Terminal for Vt100 {
 
     fn fullscreen(&self) -> bool {
         self.parser.screen().alternate_screen()
+    }
+
+    fn redraw(&self) -> Vec<u8> {
+        self.parser.screen().contents_formatted().into_bytes()
     }
 
     fn snapshot(&mut self) -> Vec<u8> {
@@ -119,6 +125,22 @@ impl Modes {
 
     pub fn process(&mut self, bytes: &[u8]) {
         self.0.process(bytes);
+    }
+
+    /// Läuft die Session gerade im Vollbild?
+    pub fn fullscreen(&self) -> bool {
+        self.0.screen().alternate_screen()
+    }
+
+    /// Stellt Cursor und Attribute so ein, wie die Session sie zuletzt hatte.
+    pub fn cursor(&self) -> Vec<u8> {
+        let screen = self.0.screen();
+        let visibility: &[u8] = if screen.hide_cursor() {
+            b"\x1b[?25l"
+        } else {
+            b"\x1b[?25h"
+        };
+        [visibility, screen.attributes_formatted().as_bytes()].concat()
     }
 
     /// Sequenzen, die das Terminal wieder in den Normalzustand bringen.

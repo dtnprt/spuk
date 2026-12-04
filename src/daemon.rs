@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use crate::platform::{self, Claim, Stream, Wanted};
+use crate::platform::{self, Claim, Stream};
 use crate::protocol::Message;
+use crate::session::check_name;
 use crate::terminal::{Splitter, Terminal, Vt100};
 
 /// So viel Ausgabe wird höchstens aufgehoben, bis der erste Client da ist.
@@ -39,6 +40,7 @@ struct State {
 
 struct Session {
     number: u32,
+    name: Mutex<String>,
     state: Mutex<State>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     input: Mutex<Box<dyn Write + Send>>,
@@ -60,41 +62,38 @@ fn pty_size(rows: u16, cols: u16) -> PtySize {
 
 /// Name einer Session, die einen Befehl ausführt: der Programmname, soweit er
 /// als Sessionname taugt.
-fn name_for(program: &OsString) -> String {
+fn name_for(program: &OsString) -> Option<String> {
     let file = Path::new(program).file_name().unwrap_or(program);
     let name: String = file
         .to_string_lossy()
-        .trim_start_matches(['.', '-'])
+        .trim_start_matches('-')
         .chars()
         .filter(|c| !c.is_control())
         .collect();
-    // Platz für eine angehängte Nummer lassen.
-    let end = name.floor_char_boundary(56);
-    name[..end].to_owned()
+    let name = &name[..name.floor_char_boundary(64)];
+    check_name(name).is_ok().then(|| name.to_owned())
 }
 
-/// Startet Shell oder Befehl und Socket, meldet dem Aufrufer den Namen und läuft, bis die
-/// Shell endet.
+/// Startet Shell oder Befehl und Socket, meldet dem Aufrufer die Adresse und
+/// läuft, bis die Session endet.
 pub fn run(rows: u16, cols: u16, name: Option<String>, command: &[OsString]) -> Result<()> {
     platform::detach_from_terminal()?;
-    let wanted = match name {
-        Some(name) => Wanted::Exact(name),
-        None => match command.first().map(name_for) {
-            Some(base) if base.bytes().any(|byte| !byte.is_ascii_digit()) => Wanted::Like(base),
-            _ => Wanted::Numbered,
-        },
-    };
-    let claim = platform::claim(wanted)?;
-    let (name, number) = (claim.name.clone(), claim.number);
-    let result = serve(claim, rows, cols, command);
-    platform::remove(&name);
-    platform::release_number(number);
+    if let Some(name) = &name {
+        check_name(name)?;
+    }
+    let claim = platform::claim()?;
+    let id = claim.id.clone();
+    let name = name
+        .or_else(|| command.first().and_then(name_for))
+        .unwrap_or_else(|| id.clone());
+    let result = serve(claim, name, rows, cols, command);
+    platform::remove(&id);
     result
 }
 
-fn serve(claim: Claim, rows: u16, cols: u16, argv: &[OsString]) -> Result<()> {
+fn serve(claim: Claim, name: String, rows: u16, cols: u16, argv: &[OsString]) -> Result<()> {
     let Claim {
-        name,
+        id,
         number,
         listener,
     } = claim;
@@ -105,6 +104,8 @@ fn serve(claim: Claim, rows: u16, cols: u16, argv: &[OsString]) -> Result<()> {
     command.args(args);
     command.cwd(std::env::current_dir()?);
     command.env("SPUK", &name);
+    command.env("SPUK_NR", &id);
+    command.env("SPUK_PID", std::process::id().to_string());
     let mut child = pair
         .slave
         .spawn_command(command)
@@ -114,6 +115,7 @@ fn serve(claim: Claim, rows: u16, cols: u16, argv: &[OsString]) -> Result<()> {
     let reader = pair.master.try_clone_reader()?;
     let session = Arc::new(Session {
         number,
+        name: Mutex::new(name),
         state: Mutex::new(State {
             terminal: Box::new(Vt100::new(rows, cols)),
             client: None,
@@ -135,7 +137,7 @@ fn serve(claim: Claim, rows: u16, cols: u16, argv: &[OsString]) -> Result<()> {
 
     // Erst jetzt ist die Session benutzbar.
     let mut stdout = io::stdout();
-    writeln!(stdout, "{name}")?;
+    writeln!(stdout, "{id}")?;
     stdout.flush()?;
 
     let (drained, output_done) = mpsc::channel();
@@ -215,27 +217,32 @@ fn forward_output(session: &Session, mut reader: Box<dyn Read + Send>) {
 fn handle(session: &Session, mut stream: Stream) {
     match Message::read(&mut stream) {
         Ok(Message::Query) => {
-            let attached = session.state.lock().unwrap().client.is_some();
-            let (pid, command) = current_command(session);
-            let _ = Message::Status {
-                attached,
-                number: Some(session.number),
-                pid,
-                command,
+            let _ = status(session).write(&mut stream);
+        }
+        Ok(Message::Switch { id, fresh }) => {
+            let message = Message::Switch { id, fresh };
+            let sender = {
+                let state = session.state.lock().unwrap();
+                state.client.as_ref().map(|client| client.sender.clone())
+            };
+            let reply = match sender {
+                Some(sender) if sender.send(message.clone()).is_ok() => message,
+                _ => status(session),
+            };
+            let _ = reply.write(&mut stream);
+        }
+        Ok(Message::Rename(name)) => {
+            if check_name(&name).is_ok() {
+                *session.name.lock().unwrap() = name;
+                let _ = status(session).write(&mut stream);
             }
-            .write(&mut stream);
         }
         Ok(Message::Attach { rows, cols }) => attach(session, stream, rows, cols),
         Ok(Message::Detach) => {
             let reply = if detach(session) {
                 Message::Detached
             } else {
-                Message::Status {
-                    attached: false,
-                    number: Some(session.number),
-                    pid: 0,
-                    command: String::new(),
-                }
+                status(session)
             };
             let _ = reply.write(&mut stream);
         }
@@ -318,6 +325,7 @@ fn attach(session: &Session, mut stream: Stream, rows: u16, cols: u16) {
                 detach(session);
             }
             Ok(Message::Kill) => kill(session),
+            Ok(Message::Redraw) => redraw(session),
             _ => break,
         }
     }
@@ -325,6 +333,30 @@ fn attach(session: &Session, mut stream: Stream, rows: u16, cols: u16) {
     let mut state = session.state.lock().unwrap();
     if state.client.as_ref().is_some_and(|client| client.id == id) {
         state.client = None;
+    }
+}
+
+fn status(session: &Session) -> Message {
+    let attached = session.state.lock().unwrap().client.is_some();
+    let (pid, command) = current_command(session);
+    Message::Status {
+        attached,
+        number: Some(session.number),
+        name: Some(session.name.lock().unwrap().clone()),
+        pid,
+        command,
+    }
+}
+
+/// Schickt dem Client den sichtbaren Bildschirm.
+fn redraw(session: &Session) {
+    let (screen, sender) = {
+        let state = session.state.lock().unwrap();
+        let sender = state.client.as_ref().map(|client| client.sender.clone());
+        (state.terminal.redraw(), sender)
+    };
+    if let Some(sender) = sender {
+        let _ = sender.send(Message::Screen(screen));
     }
 }
 

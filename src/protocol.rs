@@ -5,7 +5,7 @@ use std::io::{self, Read, Write};
 
 const MAX_PAYLOAD: usize = 1 << 20;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     /// Client will das Terminal der Session übernehmen.
     Attach {
@@ -30,6 +30,8 @@ pub enum Message {
         attached: bool,
         /// Fehlt bei Sessions, die eine ältere Version gestartet hat.
         number: Option<u32>,
+        /// Fehlt ebenfalls bei älteren Versionen.
+        name: Option<String>,
         /// Prozess, zu dem `command` gehört; 0, wenn unbekannt.
         pid: u32,
         command: String,
@@ -40,6 +42,17 @@ pub enum Message {
     Detached,
     /// Session beenden.
     Kill,
+    /// Den sichtbaren Bildschirm noch einmal schicken.
+    Redraw,
+    /// Antwort darauf.
+    Screen(Vec<u8>),
+    Rename(String),
+    /// Den verbundenen Client zu einer anderen Session schicken; `fresh`
+    /// ist eine eben erst angelegte.
+    Switch {
+        id: String,
+        fresh: bool,
+    },
 }
 
 fn invalid() -> io::Error {
@@ -64,21 +77,32 @@ impl Message {
             Self::Status {
                 attached,
                 number,
+                name,
                 pid,
                 command,
-            } => (
-                13,
-                [
-                    &[u8::from(*attached)][..],
-                    &number.unwrap_or(u32::MAX).to_be_bytes(),
-                    &pid.to_be_bytes(),
-                    command.as_bytes(),
-                ]
-                .concat(),
-            ),
+            } => {
+                let name = name.as_deref().unwrap_or_default().as_bytes();
+                let length = u16::try_from(name.len()).map_err(|_| invalid())?;
+                (
+                    14,
+                    [
+                        &[u8::from(*attached)][..],
+                        &number.unwrap_or(u32::MAX).to_be_bytes(),
+                        &pid.to_be_bytes(),
+                        &length.to_be_bytes(),
+                        name,
+                        command.as_bytes(),
+                    ]
+                    .concat(),
+                )
+            }
             Self::Detach => (10, Vec::new()),
             Self::Detached => (11, Vec::new()),
             Self::Kill => (12, Vec::new()),
+            Self::Redraw => (15, Vec::new()),
+            Self::Screen(bytes) => (18, bytes.clone()),
+            Self::Rename(name) => (16, name.as_bytes().to_vec()),
+            Self::Switch { id, fresh } => (17, [&[u8::from(*fresh)], id.as_bytes()].concat()),
         };
         let length = u32::try_from(payload.len()).map_err(|_| invalid())?;
         let mut frame = vec![kind];
@@ -111,31 +135,48 @@ impl Message {
             6 => size().map(|(rows, cols)| Self::Resize { rows, cols })?,
             7 => Self::Exit(byte()?),
             8 => Self::Query,
-            // Ältere Sessions melden weder Nummer noch PID.
+            // Ältere Sessions melden weniger: 9 ohne Nummer und PID, 13 ohne Namen.
             9 => Self::Status {
                 attached: byte()? != 0,
                 number: None,
+                name: None,
                 pid: 0,
                 command: String::from_utf8_lossy(&payload[1..]).into_owned(),
             },
             10 => Self::Detach,
             11 => Self::Detached,
             12 => Self::Kill,
-            13 => {
-                let word = |at: usize| {
-                    payload
-                        .get(at..at + 4)
-                        .and_then(|bytes| bytes.try_into().ok())
+            kind @ (13 | 14) => {
+                let bytes =
+                    |at: usize, count: usize| payload.get(at..at + count).ok_or_else(invalid);
+                let word = |at| {
+                    bytes(at, 4)
+                        .and_then(|b| b.try_into().map_err(|_| invalid()))
                         .map(u32::from_be_bytes)
-                        .ok_or_else(invalid)
+                };
+                let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+                let (name, rest) = if kind == 14 {
+                    let length = bytes(9, 2)?;
+                    let length = usize::from(u16::from_be_bytes([length[0], length[1]]));
+                    (Some(text(bytes(11, length)?)), 11 + length)
+                } else {
+                    (None, 9)
                 };
                 Self::Status {
                     attached: byte()? != 0,
                     number: Some(word(1)?).filter(|number| *number != u32::MAX),
+                    name,
                     pid: word(5)?,
-                    command: String::from_utf8_lossy(&payload[9..]).into_owned(),
+                    command: text(payload.get(rest..).ok_or_else(invalid)?),
                 }
             }
+            15 => Self::Redraw,
+            18 => Self::Screen(payload),
+            16 => Self::Rename(String::from_utf8_lossy(&payload).into_owned()),
+            17 => Self::Switch {
+                fresh: byte()? != 0,
+                id: String::from_utf8_lossy(&payload[1..]).into_owned(),
+            },
             _ => return Err(invalid()),
         })
     }
@@ -158,9 +199,14 @@ mod tests {
             Message::Detach,
             Message::Detached,
             Message::Kill,
+            Message::Switch {
+                id: "12".into(),
+                fresh: true,
+            },
             Message::Status {
                 attached: true,
                 number: Some(3),
+                name: Some("bäu".into()),
                 pid: 4711,
                 command: "vim ä".into(),
             },

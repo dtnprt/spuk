@@ -21,6 +21,8 @@ Binäre Nachrichten: Typ, Länge, Nutzdaten.
 | `Detach` / `Detached` | beide | Verbindung trennen, Bestätigung |
 | `Kill` | Client → Daemon | Session beenden |
 | `Rename` | Client → Daemon | Session umbenennen |
+| `Redraw` / `Screen` | beide | sichtbaren Bildschirm anfordern und liefern |
+| `Switch` | Aufruf → Daemon → Client | zu einer anderen Session wechseln |
 | `Query` / `Status` | beide | Zustand abfragen |
 | `Attach` / `Attached` / `Busy` | beide | Session übernehmen, Zu- oder Absage |
 | `Exit` | Daemon → Client | Exit-Code der Shell |
@@ -30,7 +32,7 @@ Binäre Nachrichten: Typ, Länge, Nutzdaten.
 - `portable-pty`: PTY und ConPTY
 - `interprocess`: Named Pipes unter Windows (unter Unix genügt die Standardbibliothek)
 - `rustix`: Unix-spezifische Teile (siehe [Windows](windows.md))
-- `ratatui` und `crossterm`: Overlay
+- `crossterm`: Raw-Mode und Terminalgröße; das Overlay zeichnet spuk selbst
 - `vt100`: Terminal-Zustand, hinter einem eigenen Trait, damit später `libghostty-vt` möglich ist
 - eigener Argument-Parser wegen screen-Schaltern wie `-ls`
 
@@ -42,11 +44,14 @@ Plattformspezifisches ist von Anfang an getrennt. Außerhalb von `platform/` gib
       main.rs
       cli.rs          Argument-Parser
       client.rs       Ein- und Ausgabe
-      keys.rs         Ctrl+A
+      keys.rs         Tasten
+      session.rs      Sessions abfragen und beauftragen
+      picker.rs       Auswahlmenü der Kommandozeile
       daemon.rs       Session-Verwaltung
       protocol.rs     Nachrichten
       terminal.rs     Terminal-Zustand (Trait)
       overlay.rs      Overlay
+      theme.rs        Farben
       statusline.rs   Statuszeile (ausgeblendet)
       title.rs        Fenstertitel
       platform/
@@ -64,7 +69,8 @@ Plattformspezifisches ist von Anfang an getrennt. Außerhalb von `platform/` gib
 
 `windows.rs` ist bis Meilenstein 7 nur ein Platzhalter.
 
-## Offene Punkte
+## Overlay
 
-- Das Overlay nutzt den alternativen Bildschirm. Läuft in der Session selbst ein Vollbildprogramm, muss der Bildschirm danach aus dem Terminal-Zustand neu gezeichnet werden. Deshalb braucht Meilenstein 5 den Meilenstein 4.
-- Natives Scrollback des Terminals soll erhalten bleiben.
+Hinter dem Menü bleibt das Bild der Session sichtbar; der Daemon liefert es auf `Redraw` als `Screen`. Läuft die Session auf dem normalen Bildschirm, zeichnet spuk Bild und Menü auf den alternativen, und das Terminal stellt danach alles selbst wieder her. Läuft sie im Vollbild, zeichnet spuk darüber und holt anschließend das Bild erneut. Ausgabe wird währenddessen zurückgehalten.
+
+Die Sockets heißen wie die Sessionnummer; der Name liegt im Daemon.

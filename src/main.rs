@@ -3,10 +3,13 @@ mod client;
 mod daemon;
 mod keys;
 mod overlay;
+mod picker;
 mod platform;
 mod protocol;
+mod session;
 mod statusline;
 mod terminal;
+mod theme;
 mod title;
 
 use std::process::ExitCode;
@@ -23,6 +26,7 @@ fn main() -> ExitCode {
         cli::Command::New { name, command } => client::new_session(name, &command),
         cli::Command::List => client::list(),
         cli::Command::Resume { name, detach } => client::resume(name, detach),
+        cli::Command::ResumeOrNew { name, detach } => client::resume_or_new(&name, detach),
         cli::Command::Detach(name) => client::detach(&name),
         cli::Command::Quit(name) => client::quit(&name),
         cli::Command::Daemon {

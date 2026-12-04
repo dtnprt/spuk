@@ -1,84 +1,86 @@
-//! Wertet `Ctrl+A` in den Eingaben aus.
+//! Tasten: `Ctrl+A` in den Eingaben finden und Eingaben für das Overlay lesen.
 
-const PREFIX: u8 = 0x01;
-const CTRL_D: u8 = 0x04;
-const CTRL_K: u8 = 0x0b;
+pub const PREFIX: u8 = 0x01;
 
-#[derive(Debug, PartialEq)]
-pub enum Action {
-    /// An die Shell weiterreichen.
-    Forward(Vec<u8>),
-    Detach,
-    /// Rückfrage zum Killen stellen.
-    AskKill,
-    Kill,
-    /// Rückfrage verneint.
-    KeepAlive,
+/// Teilt Eingaben am ersten `Ctrl+A`: was an die Shell geht und, falls das
+/// Overlay aufgehen soll, was danach schon getippt wurde.
+pub fn split_prefix(bytes: &[u8]) -> (&[u8], Option<&[u8]>) {
+    match bytes.iter().position(|byte| *byte == PREFIX) {
+        Some(at) => (&bytes[..at], Some(&bytes[at + 1..])),
+        None => (bytes, None),
+    }
 }
 
-#[derive(Default, Clone, Copy)]
-enum State {
-    #[default]
-    Normal,
-    Prefix,
-    Confirm,
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
+    Escape,
+    Backspace,
+    Ctrl(char),
+    Char(char),
 }
 
-#[derive(Default)]
-pub struct Keys {
-    state: State,
-}
-
-impl Keys {
-    pub fn input(&mut self, bytes: &[u8]) -> Vec<Action> {
-        let mut actions = Vec::new();
-        let mut forward = Vec::new();
-        let flush = |forward: &mut Vec<u8>, actions: &mut Vec<Action>| {
-            if !forward.is_empty() {
-                actions.push(Action::Forward(std::mem::take(forward)));
+/// Liest die erste Taste und liefert den Rest. Unbekannte Sequenzen, etwa
+/// Mausmeldungen, werden übersprungen.
+pub fn next_key(mut bytes: &[u8]) -> Option<(Key, &[u8])> {
+    loop {
+        let (&first, rest) = bytes.split_first()?;
+        let key = match first {
+            0x1b => match rest {
+                [b'[' | b'O', tail @ ..] => {
+                    let end = tail.iter().position(|b| (0x40..=0x7e).contains(b))?;
+                    let (parameters, after) = (&tail[..end], &tail[end + 1..]);
+                    let key = match tail[end] {
+                        b'A' => Key::Up,
+                        b'B' => Key::Down,
+                        b'C' => Key::Right,
+                        b'D' => Key::Left,
+                        b'M' if parameters.is_empty() => {
+                            bytes = after.get(3..).unwrap_or_default();
+                            continue;
+                        }
+                        _ => {
+                            bytes = after;
+                            continue;
+                        }
+                    };
+                    return Some((key, after));
+                }
+                _ => Key::Escape,
+            },
+            b'\r' | b'\n' => Key::Enter,
+            0x08 | 0x7f => Key::Backspace,
+            1..=26 => Key::Ctrl(char::from(b'a' + first - 1)),
+            0..=31 => {
+                bytes = rest;
+                continue;
+            }
+            _ => {
+                let length = match first {
+                    0xc0..=0xdf => 2,
+                    0xe0..=0xef => 3,
+                    0xf0..=0xf7 => 4,
+                    _ => 1,
+                }
+                .min(bytes.len());
+                let (head, after) = bytes.split_at(length);
+                match std::str::from_utf8(head)
+                    .ok()
+                    .and_then(|s| s.chars().next())
+                {
+                    Some(c) => return Some((Key::Char(c), after)),
+                    None => {
+                        bytes = after;
+                        continue;
+                    }
+                }
             }
         };
-        for &byte in bytes {
-            match self.state {
-                State::Normal if byte == PREFIX => self.state = State::Prefix,
-                State::Normal => forward.push(byte),
-                State::Prefix => {
-                    self.state = State::Normal;
-                    match byte {
-                        b'd' | CTRL_D => {
-                            flush(&mut forward, &mut actions);
-                            actions.push(Action::Detach);
-                            return actions;
-                        }
-                        b'k' | CTRL_K => {
-                            flush(&mut forward, &mut actions);
-                            actions.push(Action::AskKill);
-                            self.state = State::Confirm;
-                            // Vorab Getipptes darf die Frage nicht beantworten.
-                            return actions;
-                        }
-                        b'a' => forward.push(PREFIX),
-                        // Unbelegte Tasten werden wie bei screen verschluckt.
-                        _ => {}
-                    }
-                }
-                State::Confirm => {
-                    self.state = State::Normal;
-                    actions.push(if matches!(byte, b'y' | b'Y') {
-                        Action::Kill
-                    } else {
-                        Action::KeepAlive
-                    });
-                    // Der Rest einer Escape-Sequenz, etwa einer Pfeiltaste,
-                    // gehört zur Antwort.
-                    if byte == 0x1b {
-                        return actions;
-                    }
-                }
-            }
-        }
-        flush(&mut forward, &mut actions);
-        actions
+        return Some((key, rest));
     }
 }
 
@@ -86,37 +88,37 @@ impl Keys {
 mod tests {
     use super::*;
 
-    fn forward(bytes: &[u8]) -> Action {
-        Action::Forward(bytes.to_vec())
+    fn all(mut bytes: &[u8]) -> Vec<Key> {
+        let mut keys = Vec::new();
+        while let Some((key, rest)) = next_key(bytes) {
+            keys.push(key);
+            bytes = rest;
+        }
+        keys
     }
 
     #[test]
-    fn normale_eingaben_gehen_durch() {
-        assert_eq!(Keys::default().input(b"ls -d\r"), [forward(b"ls -d\r")]);
+    fn prefix_teilt_die_eingabe() {
+        assert_eq!(split_prefix(b"ls"), (&b"ls"[..], None));
+        assert_eq!(split_prefix(b"x\x01d"), (&b"x"[..], Some(&b"d"[..])));
     }
 
     #[test]
-    fn detach_auch_ueber_zwei_pakete() {
-        let mut keys = Keys::default();
-        assert_eq!(keys.input(b"x\x01"), [forward(b"x")]);
-        assert_eq!(keys.input(b"drest"), [Action::Detach]);
-        assert_eq!(Keys::default().input(b"\x01\x04"), [Action::Detach]);
-    }
-
-    #[test]
-    fn echtes_ctrl_a() {
-        assert_eq!(Keys::default().input(b"\x01ab"), [forward(b"\x01b")]);
-    }
-
-    #[test]
-    fn killen_nur_nach_ja() {
-        let mut keys = Keys::default();
-        assert_eq!(keys.input(b"\x01ky"), [Action::AskKill]);
-        assert_eq!(keys.input(b"\x1b[A"), [Action::KeepAlive]);
-        assert_eq!(keys.input(b"\x01\x0b"), [Action::AskKill]);
-        assert_eq!(keys.input(b"y"), [Action::Kill]);
-        assert_eq!(keys.input(b"z"), [forward(b"z")]);
-        keys.input(b"\x01k");
-        assert_eq!(keys.input(b"nls"), [Action::KeepAlive, forward(b"ls")]);
+    fn tasten() {
+        assert_eq!(
+            all("\x1b[A\x1bOB\x1b[C\x1b[D\rä\x04\x7f".as_bytes()),
+            [
+                Key::Up,
+                Key::Down,
+                Key::Right,
+                Key::Left,
+                Key::Enter,
+                Key::Char('ä'),
+                Key::Ctrl('d'),
+                Key::Backspace
+            ]
+        );
+        assert_eq!(all(b"\x1b"), [Key::Escape]);
+        assert_eq!(all(b"\x1b[<0;3;4M\x1b[M !!x"), [Key::Char('x')]);
     }
 }

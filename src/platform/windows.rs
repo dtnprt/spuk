@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Result, bail};
 use portable_pty::MasterPty;
 
-use super::{Claim, Wanted};
+use super::{Claim, Nesting};
 
 const UNSUPPORTED: &str = "Windows wird noch nicht unterstützt";
 
@@ -57,15 +57,13 @@ pub fn connect(_name: &str) -> Result<Stream> {
 
 pub fn disconnect(_stream: &Stream) {}
 
-pub fn claim(_wanted: Wanted) -> Result<Claim> {
+pub fn claim() -> Result<Claim> {
     bail!(UNSUPPORTED)
 }
 
-pub fn release_number(_number: u32) {}
-
 pub fn remove(_name: &str) {}
 
-pub fn session_names() -> Result<Vec<String>> {
+pub fn session_ids() -> Result<Vec<String>> {
     bail!(UNSUPPORTED)
 }
 
@@ -86,6 +84,10 @@ pub fn end_process(_pid: u32, _force: bool) {}
 
 pub fn foreground_command(_master: &dyn MasterPty) -> Option<(u32, String)> {
     None
+}
+
+pub fn nesting() -> Nesting {
+    Nesting::Outside
 }
 
 pub fn default_shell() -> OsString {
