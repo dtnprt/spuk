@@ -46,10 +46,12 @@ main() {
 
     version=${SPUK_VERSION:-}
     if [ -z "$version" ]; then
-        # All releases so far are pre-releases, which "latest" leaves out. The
-        # list starts with the newest.
-        fetch "https://api.github.com/repos/$repo/releases?per_page=1" "$work/releases"
-        version=$(grep -o '"tag_name": *"[^"]*"' "$work/releases" | head -n1 | cut -d'"' -f4)
+        # All releases so far are pre-releases, which "latest" leaves out, and
+        # the list is not ordered by version. "~" makes "sort -V" put
+        # pre-releases before their release.
+        fetch "https://api.github.com/repos/$repo/releases?per_page=100" "$work/releases"
+        version=$(grep -o '"tag_name": *"[^"]*"' "$work/releases" | cut -d'"' -f4 |
+            tr '-' '~' | LC_ALL=C sort -V | tail -n1 | tr '~' '-')
         [ -n "$version" ] || fail "no release found"
     fi
     version=${version#v}
