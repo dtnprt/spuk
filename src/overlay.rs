@@ -363,23 +363,23 @@ impl Overlay {
         let room = rows.saturating_sub(footer).max(1);
         let first = (self.selected + 1).saturating_sub(room);
 
-        let mut lines = vec![border('╭', " SPUK ", '╮', inner)];
-        lines.push(boxed(&[(CYAN, header)], inner, BACKGROUND));
+        let mut lines = vec![border('╭', " SPUK ", '╮', inner, BACKGROUND)];
+        lines.push(boxed(&[(CYAN, header)], inner, BACKGROUND, BACKGROUND));
         for (i, entry) in entries.iter().enumerate().skip(first).take(room) {
             let background = if i == self.selected {
                 HIGHLIGHT
             } else {
                 BACKGROUND
             };
-            lines.push(boxed(entry, inner, background));
+            lines.push(boxed(entry, inner, BACKGROUND, background));
         }
-        lines.push(boxed(&[], inner, BACKGROUND));
-        lines.push(boxed(&self.controls(), inner, BACKGROUND));
+        lines.push(boxed(&[], inner, BACKGROUND, BACKGROUND));
+        lines.push(boxed(&self.controls(), inner, BACKGROUND, BACKGROUND));
         if !self.message.is_empty() {
             let message = format!(" ! {}", self.message);
-            lines.push(boxed(&[(ORANGE, message)], inner, BACKGROUND));
+            lines.push(boxed(&[(ORANGE, message)], inner, BACKGROUND, BACKGROUND));
         }
-        lines.push(border('├', "", '┤', inner));
+        lines.push(border('├', "", '┤', inner, BACKGROUND));
         for hint in self.hints() {
             let parts: Vec<Part> = hint
                 .iter()
@@ -387,9 +387,9 @@ impl Overlay {
                     [(CYAN, format!(" {key}")), (COMMENT, format!(" {effect}  "))]
                 })
                 .collect();
-            lines.push(boxed(&parts, inner, BACKGROUND));
+            lines.push(boxed(&parts, inner, BACKGROUND, BACKGROUND));
         }
-        lines.push(border('╰', "", '╯', inner));
+        lines.push(border('╰', "", '╯', inner, BACKGROUND));
 
         let top = rows.saturating_sub(lines.len()) / 2 + 1;
         let left = cols.saturating_sub(inner + 2) / 2 + 1;
@@ -431,9 +431,9 @@ fn column(text: &str, room: usize) -> String {
     text + &" ".repeat(gap)
 }
 
-/// One line inside the box.
-fn boxed(parts: &[Part], inner: usize, background: &str) -> String {
-    let side = format!("{}│", paint(BACKGROUND, PURPLE));
+/// One line inside the box: its sides on `ground`, the content on `background`.
+fn boxed(parts: &[Part], inner: usize, ground: &str, background: &str) -> String {
+    let side = format!("{}│", paint(ground, PURPLE));
     let mut line = side.clone();
     let mut room = inner;
     for (style, text) in parts {
@@ -446,11 +446,11 @@ fn boxed(parts: &[Part], inner: usize, background: &str) -> String {
     line + &" ".repeat(room) + &side + "\x1b[0m"
 }
 
-fn border(left: char, title: &str, right: char, inner: usize) -> String {
+fn border(left: char, title: &str, right: char, inner: usize, ground: &str) -> String {
     let title = clip(title, inner);
     let rest = "─".repeat(inner - width(&title));
-    let frame = paint(BACKGROUND, PURPLE);
-    let accent = paint(BACKGROUND, PINK);
+    let frame = paint(ground, PURPLE);
+    let accent = paint(ground, PINK);
     format!("{frame}{left}{accent}{title}{frame}{rest}{right}\x1b[0m")
 }
 
@@ -482,7 +482,8 @@ pub fn table(sessions: &[Info], state: impl Fn(&Info) -> &'static str) -> Vec<St
     lines
 }
 
-/// The list of `-ls` on a terminal: the box and colours of the overlay.
+/// The list of `-ls` on a terminal: the box and colours of the overlay, but
+/// without a background, which would stand out on transparent terminals.
 /// `current` is the session the call comes from.
 pub fn listing(sessions: &[Info], current: Option<&str>, cols: u16) -> String {
     let name_width = sessions
@@ -526,9 +527,13 @@ pub fn listing(sessions: &[Info], current: Option<&str>, cols: u16) -> String {
     let inner = widest
         .max(24)
         .min(usize::from(cols).saturating_sub(2).max(1));
-    let mut out = vec![border('╭', " SPUK ", '╮', inner)];
-    out.extend(lines.iter().map(|parts| boxed(parts, inner, BACKGROUND)));
-    out.push(border('╰', "", '╯', inner));
+    let mut out = vec![border('╭', " SPUK ", '╮', inner, TERMINAL)];
+    out.extend(
+        lines
+            .iter()
+            .map(|parts| boxed(parts, inner, TERMINAL, TERMINAL)),
+    );
+    out.push(border('╰', "", '╯', inner, TERMINAL));
     out.join("\n") + "\n"
 }
 
@@ -603,6 +608,9 @@ mod tests {
         assert!(lines[3].contains("current"));
         assert!(plain(30).iter().all(|line| width(line) == 30));
         assert!(listing(&[], None, 80).contains("No sessions."));
+        // Every parameter list that sets a background starts like this.
+        let list = listing(&sessions, Some("2"), 80);
+        assert!(!list.contains("[48;") && !list.contains(";48;2;39") && !list.contains("[0;48;"));
     }
 
     #[test]

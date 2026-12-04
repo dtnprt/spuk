@@ -15,7 +15,7 @@
 | `spuk -d -R name` | like `-R`, but takes over a session attached elsewhere |
 | `spuk -d name` | detach a session from outside |
 | `spuk -S name -X quit` | kill a session |
-| `spuk -h`, `spuk --help` | show the logo and the help |
+| `spuk -h`, `spuk --help` | show the logo and the help, in colour on a terminal |
 | `spuk -v`, `spuk --version` | show the logo and the version; redirected, just the text |
 
 ## List
@@ -25,9 +25,9 @@
       2  vim     41388  attached   vim /tmp/foo
 
 - **NR:** every session gets the smallest free number, starting at 1, and keeps it. It can be used instead of the name with `-r`, `-d` and `-S … -X quit`.
-- **PID and COMMAND:** the foreground process of the session, the command cut to 50 characters.
+- **PID and COMMAND:** the foreground process of the session, the command cut to 50 characters. On Windows it is the program the session was started with, shown without its path.
 
-On a terminal the list appears in a box with the Monokai colours, and the session you call it from is marked `current`. Redirected output, or with `NO_COLOR` set, it is the plain table shown above.
+On a terminal the list appears in a box with the Monokai colours on the background of your terminal, and the session you call it from is marked `current`. Redirected output, or with `NO_COLOR` set, it is the plain table shown above.
 
 ## Commands
 

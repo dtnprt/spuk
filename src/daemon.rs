@@ -129,9 +129,8 @@ fn serve(claim: Claim, name: String, rows: u16, cols: u16, argv: &[OsString]) ->
         input: Mutex::new(pair.master.take_writer()?),
         master: Mutex::new(pair.master),
         shell_pid: child.process_id(),
-        started_with: std::iter::once(program)
-            .chain(args)
-            .map(|arg| arg.to_string_lossy())
+        started_with: std::iter::once(platform::listed_program(program))
+            .chain(args.iter().map(|arg| arg.to_string_lossy()))
             .collect::<Vec<_>>()
             .join(" "),
         shell_exited: AtomicBool::new(false),

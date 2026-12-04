@@ -23,6 +23,9 @@ pub const BUTTON: &str = "1;38;2;39;40;34;48;2;166;226;46";
 /// The selected button if it destroys something.
 pub const DANGER: &str = "1;38;2;248;248;242;48;2;249;38;114";
 
+/// The background the terminal has anyway, transparent or not.
+pub const TERMINAL: &str = "49";
+
 /// Switches to `style` on top of `background`. Styles with a background of
 /// their own keep it.
 ///

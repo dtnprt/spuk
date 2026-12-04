@@ -681,7 +681,8 @@ fn the_list_is_coloured_on_a_terminal_only() {
     let runtime = Runtime::new("m");
     assert_eq!(runtime.list(), "No sessions.\n");
     let mut terminal = runtime.spuk(&["-ls"]);
-    terminal.expect("48;2;39;40;34");
+    // Purple frame on the background of the terminal.
+    terminal.expect("\x1b[0;49m\x1b[38;2;174;129;255m");
     terminal.expect("No sessions.");
     assert_eq!(terminal.exit_code(), 0);
 }

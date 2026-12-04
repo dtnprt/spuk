@@ -39,7 +39,7 @@ Not tested yet: how it looks and feels in Windows Terminal or the classic consol
 
 ## Limitations
 
-- `-ls` shows the command and PID the session was started with, not what is running in the foreground.
+- `-ls` shows the command and PID the session was started with (the program without its path), not what is running in the foreground.
 - Killing a session terminates its shell at once.
 - ConPTY asks the terminal for a keyboard encoding of its own. spuk drops that request, because `Ctrl+A` would go unnoticed. Programs that depend on key combinations ordinary escape sequences cannot express may miss them.
 - ConPTY re-encodes output; scrollback and restoring may differ from Linux.

@@ -1,7 +1,8 @@
 //! Windows: Unix domain sockets (Windows 10 1809 or later) and ConPTY.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
 use std::net::Shutdown;
@@ -208,6 +209,15 @@ pub fn clean_output(mut bytes: Vec<u8>) -> Vec<u8> {
         bytes.drain(at..at + REQUEST.len());
     }
     bytes
+}
+
+/// How lists show the program a session was started with: without its path,
+/// which tends to be long on Windows.
+pub fn listed_program(program: &OsStr) -> Cow<'_, str> {
+    Path::new(program)
+        .file_name()
+        .unwrap_or(program)
+        .to_string_lossy()
 }
 
 /// ConPTY has no foreground process group; lists show the initial command.

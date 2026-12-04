@@ -8,7 +8,7 @@
 //! - `end_process(pid, force)`
 //! - `default_shell()`, `foreground_command(pty)`
 //! - `watch_resize(FnMut())`, `watch_terminate(FnMut())`
-//! - `enable_ansi()`, `RawMode::enable()`, `input() -> impl Read`, `clean_output(bytes)`
+//! - `enable_ansi()`, `RawMode::enable()`, `input() -> impl Read`, `clean_output(bytes)`, `listed_program(program)`
 
 /// Whether this process itself runs inside a session.
 #[derive(Debug, PartialEq)]

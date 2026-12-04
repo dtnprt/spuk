@@ -1,4 +1,5 @@
-use std::ffi::OsString;
+use std::borrow::Cow;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder};
 use std::io::{self, BufRead, BufReader, Read};
 use std::net::Shutdown;
@@ -235,6 +236,12 @@ pub fn default_shell() -> OsString {
     std::env::var_os("SHELL")
         .filter(|shell| !shell.is_empty())
         .unwrap_or_else(|| "/bin/sh".into())
+}
+
+/// How lists show the program a session was started with, as long as the
+/// foreground process is unknown.
+pub fn listed_program(program: &OsStr) -> Cow<'_, str> {
+    program.to_string_lossy()
 }
 
 /// Output of a Unix pseudo terminal is passed on as it is.

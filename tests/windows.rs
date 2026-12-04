@@ -266,6 +266,31 @@ fn without_a_command_a_shell_starts() {
 }
 
 #[test]
+fn the_list_shows_programs_without_their_path() {
+    let runtime = Runtime::new("e");
+    let cmd = std::env::var("COMSPEC").unwrap();
+    assert!(cmd.contains('\\'), "{cmd}");
+    let mut given = runtime.spuk(&["-S", "given", &cmd, "/k", "echo ready"]);
+    given.wait_text("ready");
+    let mut shell = runtime.spuk(&["-S", "shell"]);
+    shell.wait_text("PS ");
+
+    let list = runtime.run(&["-ls"]);
+    let command = |name: &str| {
+        let line = list.lines().find(|line| line.contains(name)).unwrap();
+        line.split_whitespace()
+            .skip(4)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert_eq!(command(" given ").to_lowercase(), "cmd.exe /k echo ready");
+    assert!(
+        ["pwsh.exe", "powershell.exe"].contains(&command(" shell ").to_lowercase().as_str()),
+        "{list}"
+    );
+}
+
+#[test]
 fn exit_code_and_closed_terminal() {
     let runtime = Runtime::new("c");
     let mut short = runtime.spuk(&["cmd.exe", "/c", "echo done & exit 7"]);

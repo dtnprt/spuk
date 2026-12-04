@@ -47,6 +47,7 @@ Platform specifics are separated from the start. Outside `platform/` there is no
       cli.rs          argument parser
       client.rs       input and output
       keys.rs         keys
+      help.rs         texts of --help and --version
       logo.rs         logo for --help and --version
       session.rs      querying sessions and giving them orders
       picker.rs       selection menu on the command line
