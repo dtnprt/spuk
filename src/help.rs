@@ -26,6 +26,7 @@ Keys inside a session:
   Ctrl+A            menu (arrow keys, Enter, Esc)
   Ctrl+A d          detach
   Ctrl+A k          kill the session
+  Ctrl+A n          new session
   Ctrl+A a          send Ctrl+A to the shell
   Ctrl+A 1-9, 0     switch to session 1-9 or 10
 ";

@@ -404,7 +404,13 @@ fn overlay_switches_renames_and_creates() {
     terminal.send("\x1b");
     terminal.expect("\x1b[?1049l");
 
-    for number in ["1", "2", "3"] {
+    // Ctrl+A n opens another one without asking.
+    terminal.send("\x01n");
+    terminal.expect("SPUK 4\x07");
+    terminal.expect("$ ");
+    runtime.wait_for_list("done\tdetached\nstart\tdetached\nfresh\tdetached\n4\tattached\n");
+
+    for number in ["1", "2", "3", "4"] {
         let mut quit = runtime.spuk(&["-S", number, "-X", "quit"]);
         assert_eq!(quit.exit_code(), 0);
     }

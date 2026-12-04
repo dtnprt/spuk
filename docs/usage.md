@@ -46,7 +46,7 @@ The session ends with the command. The command is started directly, not through 
     │  Back    Detach    Rename    Kill                   │
     ├─────────────────────────────────────────────────────┤
     │ ↑↓ session   ←→ action   Enter OK   Esc back        │
-    │ 1-9,0 switch   d detach   k kill   a Ctrl+A         │
+    │ 1-9,0 switch   d detach   k kill   n new   a Ctrl+A │
     ╰─────────────────────────────────────────────────────╯
 
 The overlay and the selection menu use the Monokai colour scheme, so the terminal needs to support 24 bit colours.
@@ -60,6 +60,7 @@ The overlay and the selection menu use the Monokai colour scheme, so the termina
 | `1` to `9`, `0` | switch to session 1 to 9 or 10, for example `Ctrl+A`, `3` |
 | `d` or `Ctrl+D` | detach the current session |
 | `k` or `Ctrl+K` | kill the current session (asks first) |
+| `n` or `Ctrl+N` | open a new unnamed session and switch to it; the list entry *new session* asks for a name instead |
 | `a` | send `Ctrl+A` to the shell |
 
 So the familiar sequences such as `Ctrl+A`, `d` keep working. When asked about killing, *No* is preselected and `y` confirms directly. Closing the terminal window only detaches. Programs that switch on an extended keyboard protocol may encode `Ctrl+A` differently; the overlay does not open then.

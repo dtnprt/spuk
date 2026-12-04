@@ -291,6 +291,39 @@ fn the_list_shows_programs_without_their_path() {
 }
 
 #[test]
+fn ctrl_c_interrupts_a_command() {
+    let runtime = Runtime::new("f");
+    for (name, shell, prompt) in [("cmd", "cmd.exe", ">"), ("ps", "powershell.exe", "PS ")] {
+        let mut terminal = runtime.spuk(&["-S", name, shell]);
+        terminal.wait_text(prompt);
+        terminal.send("ping -t 127.0.0.1\r");
+        terminal.wait_text("TTL=");
+        terminal.send("\x03");
+        // Only a shell that is back at its prompt computes the answer.
+        let (question, answer) = match name {
+            "cmd" => ("set /a 6000+7\r", "6007"),
+            _ => ("6000+7\r", "6007"),
+        };
+        thread::sleep(Duration::from_millis(1000));
+        terminal.send(question);
+        terminal.wait_text(answer);
+        terminal.send("exit\r");
+        terminal.exit_code();
+    }
+}
+
+#[test]
+fn ctrl_c_ends_a_command_run_directly() {
+    let runtime = Runtime::new("g");
+    let mut terminal = runtime.spuk(&["ping", "-t", "127.0.0.1"]);
+    terminal.wait_text("TTL=");
+    terminal.send("\x03");
+    terminal.wait_text("session ping ended");
+    terminal.exit_code();
+    runtime.wait_for_list("No sessions.\n");
+}
+
+#[test]
 fn exit_code_and_closed_terminal() {
     let runtime = Runtime::new("c");
     let mut short = runtime.spuk(&["cmd.exe", "/c", "echo done & exit 7"]);

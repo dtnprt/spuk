@@ -71,6 +71,7 @@ cargo install --git https://github.com/dtnprt/spuk
 |---|---|
 | `d` | detach |
 | `k` | kill the session (asks first) |
+| `n` | open a new session |
 | `a` | send `Ctrl+A` to the shell |
 | `1` to `9`, `0` | switch to session 1 to 9 or 10 |
 

@@ -41,5 +41,15 @@ Not tested yet: how it looks and feels in Windows Terminal or the classic consol
 
 - `-ls` shows the command and PID the session was started with (the program without its path), not what is running in the foreground.
 - Killing a session terminates its shell at once.
-- ConPTY asks the terminal for a keyboard encoding of its own. spuk drops that request, because `Ctrl+A` would go unnoticed. Programs that depend on key combinations ordinary escape sequences cannot express may miss them.
+- ConPTY asks the terminal for a keyboard encoding of its own. spuk drops that request, because `Ctrl+A` would go unnoticed. Combinations that ordinary escape sequences cannot express therefore arrive differently:
+
+  | Key | Arrives as |
+  |---|---|
+  | `Shift+Enter` | `Enter` |
+  | `Ctrl+Tab` | `Tab` |
+  | `Ctrl+1` and the like | the digit alone |
+  | `Ctrl+Shift+P` and the like | without `Shift` |
+  | `Ctrl+Space` | `Ctrl+Shift+2`, the same null character, which some programs tell apart |
+
+  Arrow, function and editing keys, also with `Shift` or `Ctrl`, `Ctrl` with a letter, `Alt` combinations, `Ctrl+Enter`, `Ctrl+Backspace` and non-ASCII characters arrive unchanged.
 - ConPTY re-encodes output; scrollback and restoring may differ from Linux.

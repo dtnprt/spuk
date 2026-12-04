@@ -23,7 +23,7 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::Console::{
     CONSOLE_MODE, ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT,
     ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetStdHandle, ReadConsoleW,
-    STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleMode,
+    STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler, SetConsoleMode,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -179,8 +179,14 @@ pub fn spawn_daemon(
     Ok(name.trim_end().to_owned())
 }
 
-/// Already done by the flags the daemon was started with.
+/// Detaching is already done by the flags the daemon was started with. One of
+/// them, the new process group, switches `Ctrl+C` off, and every program in
+/// the session would inherit that. So it is switched on again.
 pub fn detach_from_terminal() -> Result<()> {
+    // SAFETY: without a handler the call only changes a flag of this process.
+    if unsafe { SetConsoleCtrlHandler(None, 0) } == 0 {
+        return Err(io::Error::last_os_error()).context("cannot enable Ctrl+C");
+    }
     Ok(())
 }
 

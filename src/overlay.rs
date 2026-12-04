@@ -173,6 +173,8 @@ impl Overlay {
             Key::Char(digit @ '0'..='9') => return self.jump(digit),
             Key::Char('d') | Key::Ctrl('d') => return Some(Outcome::Detach),
             Key::Char('a') => return Some(Outcome::SendPrefix),
+            // At once and unnamed; the entry in the list asks for a name.
+            Key::Char('n' | 'N') | Key::Ctrl('n') => return Some(Outcome::New(None)),
             Key::Char('k') | Key::Ctrl('k') => {
                 // The key always means the own session.
                 self.selected = self.sessions.iter().position(|s| s.id == self.current)?;
@@ -294,6 +296,7 @@ impl Overlay {
                     ("1-9,0", "switch"),
                     ("d", "detach"),
                     ("k", "kill"),
+                    ("n", "new"),
                     ("a", "Ctrl+A"),
                 ],
             ],
@@ -611,6 +614,18 @@ mod tests {
         // Every parameter list that sets a background starts like this.
         let list = listing(&sessions, Some("2"), 80);
         assert!(!list.contains("[48;") && !list.contains(";48;2;39") && !list.contains("[0;48;"));
+    }
+
+    #[test]
+    fn n_opens_a_new_session_at_once() {
+        for key in [&b"n"[..], b"N", b"\x0e"] {
+            assert_eq!(overlay().input(key), Some(Outcome::New(None)), "{key:?}");
+        }
+        // In the confirmation of a kill it means no.
+        let mut menu = overlay();
+        menu.input(b"k");
+        assert_eq!(menu.input(b"n"), Some(Outcome::Close));
+        assert!(overlay().render(24, 80).contains("new"));
     }
 
     #[test]

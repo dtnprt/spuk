@@ -1,6 +1,6 @@
 # Builds spuk from the release tag. Usage: makepkg -si
 pkgname=spuk
-_version=0.1.0-pre.15
+_version=0.1.0-pre.17
 pkgver=${_version/-/}
 pkgrel=1
 pkgdesc='Persistent terminal sessions with the handling of GNU screen and a small overlay'
