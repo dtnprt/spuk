@@ -5,7 +5,7 @@
 - [x] 3. Command line and keys as described in [Usage](usage.md)
 - [x] 4. Restore the screen content on reattach
 - [x] 5. Overlay with arrow keys
-- [ ] 6. Polish: tests with `vim` and `htop`, PKGBUILD
+- [ ] 6. Polish: tests with `vim` and `htop`, PKGBUILD, `.deb` package for Debian/Ubuntu
 - [ ] 7. Windows support as described in [Windows](windows.md)
 
 ## Later
