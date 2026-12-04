@@ -1,26 +1,26 @@
-//! Terminal-Zustand: Damit stellt der Daemon beim Reattach den Bildschirm
-//! wieder her, und der Client räumt beim Trennen auf.
+//! Terminal state: the daemon uses it to restore the screen on reattach, and
+//! the client to clean up on detach.
 
 use std::io::Write;
 use std::num::NonZeroU16;
 
 use vt100::capture::{BasicFormattedCaptureRange, BasicFormattedCaptureState};
 
-/// So viele Zeilen Scrollback hebt der Daemon auf.
+/// How many lines of scrollback the daemon keeps.
 const HISTORY: usize = 2000;
-/// Längere unvollständige Sequenzen werden nicht weiter zurückgehalten.
+/// Longer incomplete sequences are not held back any further.
 const MAX_PENDING: usize = 64 * 1024;
 
-/// Der Zustand eines Terminals, unabhängig von der Bibliothek dahinter.
+/// The state of a terminal, independent of the library behind it.
 pub trait Terminal: Send {
-    /// Verarbeitet Ausgabe, die nicht mitten in einer Sequenz endet.
+    /// Processes output that does not end in the middle of a sequence.
     fn process(&mut self, bytes: &[u8]);
     fn resize(&mut self, rows: u16, cols: u16);
-    /// Läuft gerade ein Vollbildprogramm?
+    /// Is a full screen program running?
     fn fullscreen(&self) -> bool;
-    /// Sequenzen, die ein Terminal gleicher Größe in diesen Zustand bringen.
+    /// Sequences that bring a terminal of the same size into this state.
     fn snapshot(&mut self) -> Vec<u8>;
-    /// Zeichnet nur den sichtbaren Bildschirm neu.
+    /// Repaints only the visible screen.
     fn redraw(&self) -> Vec<u8>;
 }
 
@@ -75,15 +75,15 @@ impl Terminal for Vt100 {
     fn snapshot(&mut self) -> Vec<u8> {
         let rows = self.parser.screen().size().0.get();
         let mut out = Vec::new();
-        // Den bisherigen Inhalt des Terminals ins Scrollback schieben.
+        // Push the previous content of the terminal into the scrollback.
         let _ = write!(
             out,
             "\x1b[0m\x1b[{rows};1H{}\x1b[H",
             "\n".repeat(rows.into())
         );
 
-        // Der normale Bildschirm ist hinter dem alternativen nur sichtbar,
-        // wenn man kurz umschaltet.
+        // The normal screen behind the alternate one is only visible after switching
+        // over for a moment.
         let fullscreen = self.fullscreen();
         if fullscreen {
             self.parser.process(b"\x1b[?47l");
@@ -91,7 +91,7 @@ impl Terminal for Vt100 {
         let screen = self.parser.screen();
         let mut lines = String::new();
         let mut state = BasicFormattedCaptureState::new();
-        // Schreiben in einen String schlägt nicht fehl.
+        // Writing into a string does not fail.
         let _ = screen.write_contents_formatted_basic(
             &mut lines,
             BasicFormattedCaptureRange::Full(&mut state),
@@ -115,7 +115,7 @@ impl Terminal for Vt100 {
     }
 }
 
-/// Merkt sich im Client, welche Modi die Session eingeschaltet hat.
+/// Remembers in the client which modes the session has switched on.
 pub struct Modes(vt100::Parser);
 
 impl Modes {
@@ -127,12 +127,12 @@ impl Modes {
         self.0.process(bytes);
     }
 
-    /// Läuft die Session gerade im Vollbild?
+    /// Is the session currently in full screen mode?
     pub fn fullscreen(&self) -> bool {
         self.0.screen().alternate_screen()
     }
 
-    /// Stellt Cursor und Attribute so ein, wie die Session sie zuletzt hatte.
+    /// Sets cursor and attributes the way the session had them last.
     pub fn cursor(&self) -> Vec<u8> {
         let screen = self.0.screen();
         let visibility: &[u8] = if screen.hide_cursor() {
@@ -143,7 +143,7 @@ impl Modes {
         [visibility, screen.attributes_formatted().as_bytes()].concat()
     }
 
-    /// Sequenzen, die das Terminal wieder in den Normalzustand bringen.
+    /// Sequences that bring the terminal back to normal.
     pub fn reset(&self) -> Vec<u8> {
         let screen = self.0.screen();
         let mut out = Vec::new();
@@ -152,7 +152,7 @@ impl Modes {
         }
         let normal = vt100::Parser::new(nonzero(24), nonzero(80), 0);
         out.extend_from_slice(normal.screen().input_mode_diff(screen).as_bytes());
-        // Fokusmeldungen, Cursor, Attribute und Scrollbereich.
+        // Focus reports, cursor, attributes and scroll region.
         out.extend_from_slice(b"\x1b[?1004l\x1b[?25h\x1b[0m\x1b7\x1b[r\x1b8");
         out
     }
@@ -170,8 +170,8 @@ enum State {
     },
 }
 
-/// Teilt die Ausgabe so, dass kein Stück mitten in einer Escape-Sequenz oder
-/// einem UTF-8-Zeichen endet.
+/// Splits the output so that no piece ends in the middle of an escape sequence
+/// or a UTF-8 character.
 #[derive(Default)]
 pub struct Splitter {
     state: State,
@@ -230,7 +230,7 @@ mod tests {
         vt100::Parser::new(nonzero(rows), nonzero(cols), 100)
     }
 
-    /// Alle Zeilen samt Scrollback, ohne Formatierung und Leerraum am Ende.
+    /// All lines including scrollback, without formatting and trailing blanks.
     fn everything(parser: &mut vt100::Parser) -> Vec<String> {
         let (rows, cols) = parser.screen().size();
         parser.screen_mut().set_scrollback(usize::MAX);
@@ -249,24 +249,24 @@ mod tests {
     }
 
     #[test]
-    fn bildschirm_und_scrollback_kehren_zurueck() {
+    fn screen_and_scrollback_return() {
         let mut session = Vt100::new(4, 10);
-        session.process(b"eins\r\nzwei\r\n\x1b[31mdrei\x1b[0m\r\n0123456789umbruch\r\n\r\n$ ab");
+        session.process(b"one\r\ntwo\r\n\x1b[31mthree\x1b[0m\r\n0123456789wrapped\r\n\r\n$ ab");
         let mut terminal = real(4, 10);
-        terminal.process(b"vorher");
+        terminal.process(b"before");
         terminal.process(&session.snapshot());
 
         let lines = everything(&mut terminal);
         assert_eq!(
             lines[lines.len() - 7..],
-            ["eins", "zwei", "drei", "0123456789", "umbruch", "", "$ ab"]
+            ["one", "two", "three", "0123456789", "wrapped", "", "$ ab"]
         );
-        assert!(lines.contains(&"vorher".to_owned()));
+        assert!(lines.contains(&"before".to_owned()));
         assert_eq!(terminal.screen().cursor_position(), (3, 4));
     }
 
     #[test]
-    fn fast_leerer_bildschirm() {
+    fn almost_empty_screen() {
         let mut session = Vt100::new(5, 20);
         session.process(b"$ ");
         let mut terminal = real(5, 20);
@@ -277,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn vollbildprogramm_mit_normalem_bildschirm_dahinter() {
+    fn full_screen_program_with_normal_screen_behind() {
         let mut session = Vt100::new(4, 20);
         session
             .process(b"$ vim\r\n\x1b]0;vim\x07\x1b[?1049h\x1b[?1000h\x1b[2J\x1b[Htext\x1b[3;1H~");
@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(terminal.screen().cursor_position(), (2, 1));
         assert!(snapshot.ends_with(b"\x1b]2;vim\x07"));
 
-        // Auch die Session selbst ist unverändert.
+        // The session itself is unchanged as well.
         assert!(session.fullscreen());
         assert_eq!(session.parser.screen().contents().trim_end(), "text\n\n~");
 
@@ -298,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn modi_werden_zurueckgesetzt() {
+    fn modes_are_reset() {
         let mut modes = Modes::new();
         let on = b"\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?1h\x1b[?25l";
         modes.process(on);
@@ -312,7 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn splitter_haelt_halbe_sequenzen_zurueck() {
+    fn splitter_holds_back_partial_sequences() {
         let mut splitter = Splitter::default();
         assert_eq!(splitter.push(b"a\x1b[3"), b"a");
         assert_eq!(splitter.push(b"1mb\xe2\x82"), b"\x1b[31mb");

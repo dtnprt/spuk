@@ -1,11 +1,11 @@
-//! Die Farben der Menüs: Monokai, als 24-Bit-Farben.
+//! The colours of the menus: Monokai, as 24 bit colours.
 //!
-//! Jeder Wert ist eine Liste von SGR-Parametern. Vordergrundstile lassen den
-//! Hintergrund der Zeile unberührt.
+//! Each value is a list of SGR parameters. Foreground styles leave the
+//! background of the line alone.
 
-/// Hintergrund des Kastens.
+/// Background of the box.
 pub const BACKGROUND: &str = "48;2;39;40;34";
-/// Hintergrund der gewählten Zeile.
+/// Background of the selected row.
 pub const HIGHLIGHT: &str = "48;2;73;72;62";
 
 pub const TEXT: &str = "38;2;248;248;242";
@@ -18,15 +18,15 @@ pub const ORANGE: &str = "38;2;253;151;31";
 pub const PURPLE: &str = "38;2;174;129;255";
 pub const CYAN: &str = "38;2;102;217;239";
 
-/// Der gewählte Knopf.
+/// The selected button.
 pub const BUTTON: &str = "1;38;2;39;40;34;48;2;166;226;46";
-/// Der gewählte Knopf, wenn er etwas zerstört.
+/// The selected button if it destroys something.
 pub const DANGER: &str = "1;38;2;248;248;242;48;2;249;38;114";
 
-/// Schaltet auf `style` vor dem Hintergrund `background` um. Stile mit eigenem
-/// Hintergrund behalten ihn.
+/// Switches to `style` on top of `background`. Styles with a background of
+/// their own keep it.
 ///
-/// Zwei Sequenzen, weil Konsole je Sequenz nur 16 Parameter auswertet.
+/// Two sequences, because Konsole only evaluates 16 parameters per sequence.
 pub fn paint(background: &str, style: &str) -> String {
     format!("\x1b[0;{background}m\x1b[{style}m")
 }

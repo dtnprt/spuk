@@ -24,6 +24,10 @@ fn main() -> ExitCode {
     };
     let result = match command {
         cli::Command::New { name, command } => client::new_session(name, &command),
+        cli::Command::Version => {
+            println!("spuk {}", env!("CARGO_PKG_VERSION"));
+            Ok(0)
+        }
         cli::Command::List => client::list(),
         cli::Command::Resume { name, detach } => client::resume(name, detach),
         cli::Command::ResumeOrNew { name, detach } => client::resume_or_new(&name, detach),

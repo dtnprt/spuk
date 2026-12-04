@@ -1,7 +1,7 @@
-//! Gemeinsame Schnittstelle für alles Plattformspezifische.
+//! Common interface for everything platform specific.
 //!
-//! Jede Plattform stellt bereit:
-//! - `Listener`, `Stream`: IPC zwischen Client und Daemon
+//! Each platform provides:
+//! - `Listener`, `Stream`: IPC between client and daemon
 //! - `claim() -> Claim`, `connect(id)`, `disconnect(&Stream)`, `remove(id)`, `nesting()`
 //! - `session_ids()`
 //! - `spawn_daemon(rows, cols, name, command) -> name`, `detach_from_terminal()`
@@ -9,18 +9,18 @@
 //! - `default_shell()`, `foreground_command(pty)`
 //! - `watch_resize(FnMut())`, `watch_terminate(FnMut())`
 
-/// Ob dieser Prozess selbst in einer Session läuft.
+/// Whether this process itself runs inside a session.
 #[derive(Debug, PartialEq)]
-// Der Windows-Platzhalter erkennt noch keine Sessions.
+// The Windows placeholder does not recognise sessions yet.
 #[cfg_attr(windows, allow(dead_code))]
 pub enum Nesting {
     Outside,
     Inside(String),
-    /// In einer Session einer älteren Version, die keinen Wechsel kennt.
+    /// Inside a session of an older version that cannot switch.
     Outdated,
 }
 
-/// Eine belegte Sessionnummer samt Socket.
+/// A claimed session number with its socket.
 pub struct Claim {
     pub id: String,
     pub number: u32,

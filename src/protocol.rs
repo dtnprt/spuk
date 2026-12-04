@@ -1,5 +1,5 @@
-//! Nachrichten zwischen Client und Daemon: Typ (1 Byte), Länge (4 Byte,
-//! Big Endian), Nutzdaten.
+//! Messages between client and daemon: type (1 byte), length (4 bytes, big
+//! endian), payload.
 
 use std::io::{self, Read, Write};
 
@@ -7,14 +7,14 @@ const MAX_PAYLOAD: usize = 1 << 20;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
-    /// Client will das Terminal der Session übernehmen.
+    /// The client wants to take over the terminal of the session.
     Attach {
         rows: u16,
         cols: u16,
     },
-    /// Zusage des Daemons.
+    /// The daemon agrees.
     Attached,
-    /// Absage: Es ist schon ein Client verbunden.
+    /// Refused: a client is already attached.
     Busy,
     Input(Vec<u8>),
     Output(Vec<u8>),
@@ -22,33 +22,33 @@ pub enum Message {
         rows: u16,
         cols: u16,
     },
-    /// Die Shell hat sich beendet.
+    /// The shell has exited.
     Exit(u8),
-    /// Frage nach dem Zustand.
+    /// Question about the state.
     Query,
     Status {
         attached: bool,
-        /// Fehlt bei Sessions, die eine ältere Version gestartet hat.
+        /// Missing for sessions started by an older version.
         number: Option<u32>,
-        /// Fehlt ebenfalls bei älteren Versionen.
+        /// Also missing for older versions.
         name: Option<String>,
-        /// Prozess, zu dem `command` gehört; 0, wenn unbekannt.
+        /// Process `command` belongs to; 0 if unknown.
         pid: u32,
         command: String,
     },
-    /// Bitte, den verbundenen Client zu trennen.
+    /// Request to detach the attached client.
     Detach,
-    /// Der Client wurde getrennt, oder der Auftrag dazu ist erledigt.
+    /// The client was detached, or the order to do so is done.
     Detached,
-    /// Session beenden.
+    /// End the session.
     Kill,
-    /// Den sichtbaren Bildschirm noch einmal schicken.
+    /// Send the visible screen again.
     Redraw,
-    /// Antwort darauf.
+    /// The answer to that.
     Screen(Vec<u8>),
     Rename(String),
-    /// Den verbundenen Client zu einer anderen Session schicken; `fresh`
-    /// ist eine eben erst angelegte.
+    /// Send the attached client to another session; `fresh` is one that was just
+    /// created.
     Switch {
         id: String,
         fresh: bool,
@@ -56,7 +56,7 @@ pub enum Message {
 }
 
 fn invalid() -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, "ungültige Nachricht")
+    io::Error::new(io::ErrorKind::InvalidData, "invalid message")
 }
 
 fn size(rows: u16, cols: u16) -> Vec<u8> {
@@ -135,7 +135,7 @@ impl Message {
             6 => size().map(|(rows, cols)| Self::Resize { rows, cols })?,
             7 => Self::Exit(byte()?),
             8 => Self::Query,
-            // Ältere Sessions melden weniger: 9 ohne Nummer und PID, 13 ohne Namen.
+            // Older sessions report less: 9 without number and PID, 13 without name.
             9 => Self::Status {
                 attached: byte()? != 0,
                 number: None,
@@ -187,7 +187,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hin_und_zurueck() {
+    fn round_trip() {
         let messages = [
             Message::Attach {
                 rows: 300,
@@ -222,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn uebergrosse_laenge_wird_abgelehnt() {
+    fn oversized_length_is_rejected() {
         assert!(Message::read(&mut [4, 255, 255, 255, 255].as_slice()).is_err());
     }
 }

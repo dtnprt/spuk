@@ -1,9 +1,9 @@
-//! Tasten: `Ctrl+A` in den Eingaben finden und Eingaben für das Overlay lesen.
+//! Keys: finding `Ctrl+A` in the input and reading input for the overlay.
 
 pub const PREFIX: u8 = 0x01;
 
-/// Teilt Eingaben am ersten `Ctrl+A`: was an die Shell geht und, falls das
-/// Overlay aufgehen soll, was danach schon getippt wurde.
+/// Splits the input at the first `Ctrl+A`: what goes to the shell and, if the
+/// overlay is to open, what has been typed after it.
 pub fn split_prefix(bytes: &[u8]) -> (&[u8], Option<&[u8]>) {
     match bytes.iter().position(|byte| *byte == PREFIX) {
         Some(at) => (&bytes[..at], Some(&bytes[at + 1..])),
@@ -24,8 +24,8 @@ pub enum Key {
     Char(char),
 }
 
-/// Liest die erste Taste und liefert den Rest. Unbekannte Sequenzen, etwa
-/// Mausmeldungen, werden übersprungen.
+/// Reads the first key and returns the rest. Unknown sequences, such as mouse
+/// reports, are skipped.
 pub fn next_key(mut bytes: &[u8]) -> Option<(Key, &[u8])> {
     loop {
         let (&first, rest) = bytes.split_first()?;
@@ -98,13 +98,13 @@ mod tests {
     }
 
     #[test]
-    fn prefix_teilt_die_eingabe() {
+    fn prefix_splits_the_input() {
         assert_eq!(split_prefix(b"ls"), (&b"ls"[..], None));
         assert_eq!(split_prefix(b"x\x01d"), (&b"x"[..], Some(&b"d"[..])));
     }
 
     #[test]
-    fn tasten() {
+    fn keys() {
         assert_eq!(
             all("\x1b[A\x1bOB\x1b[C\x1b[D\rä\x04\x7f".as_bytes()),
             [

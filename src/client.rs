@@ -1,5 +1,5 @@
-//! Verbindet das eigene Terminal mit einer Session und führt aus, was auf der
-//! Kommandozeile oder im Overlay verlangt wird.
+//! Connects the user's terminal to a session and carries out what the command
+//! line or the overlay asks for.
 
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Read, Write};
@@ -19,10 +19,10 @@ use crate::statusline::{StatusLine, child_rows};
 use crate::terminal::Modes;
 use crate::title::Title;
 
-/// Die Statuszeile ist vorerst ausgeblendet: Sie scrollt mit dem Scrollback weg.
+/// The status line is hidden for now: it scrolls away with the scrollback.
 const STATUS_LINE: bool = false;
 
-/// Stellt das Terminal beim Verlassen wieder her, auch bei Fehlern.
+/// Restores the terminal on the way out, also after errors.
 struct RawMode;
 
 impl RawMode {
@@ -38,7 +38,7 @@ impl Drop for RawMode {
     }
 }
 
-/// Die Größe, die die Shell sieht: gegebenenfalls ohne die Statuszeile.
+/// The size the shell sees: without the status line, if there is one.
 fn child_size() -> io::Result<(u16, u16)> {
     let (cols, rows) = terminal::size()?;
     let rows = if STATUS_LINE { child_rows(rows) } else { rows };
@@ -53,7 +53,7 @@ fn show(bytes: &[u8]) -> io::Result<()> {
 
 fn require_terminal() -> Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        bail!("Ein- und Ausgabe müssen ein Terminal sein");
+        bail!("input and output must be a terminal");
     }
     Ok(())
 }
@@ -63,34 +63,34 @@ fn spawn(name: Option<&str>, command: &[OsString]) -> Result<String> {
     platform::spawn_daemon(rows, cols, name, command)
 }
 
-/// Die Session, in der dieser Aufruf läuft. Verschachtelt wird nie: Von dort
-/// aus wechselt stattdessen der äußere Client.
+/// The session this call runs in. Sessions are never nested: from inside, the
+/// outer client switches instead.
 fn surrounding() -> Result<Option<String>> {
     match platform::nesting() {
         Nesting::Outside => Ok(None),
         Nesting::Inside(id) => Ok(Some(id)),
         Nesting::Outdated => bail!(
-            "diese Session läuft mit einer älteren Version; bitte neu starten \
-             (sonst entstünde eine Session in der Session)"
+            "this session runs an older version; please restart it \
+             (otherwise there would be a session inside a session)"
         ),
     }
 }
 
-/// Zeigt die Session: von außen durch Verbinden, aus einer Session heraus
-/// durch Wechseln.
+/// Shows the session: by attaching from outside, by switching from inside a
+/// session.
 fn go_to(id: &str, fresh: bool) -> Result<u8> {
     match surrounding()? {
         None => attach(id, fresh),
         Some(current) => {
             if !session::switch_client(&current, id, fresh)? {
-                println!("Niemand ist verbunden. Session {id} läuft getrennt.");
+                println!("Nobody is attached. Session {id} is running detached.");
             }
             Ok(0)
         }
     }
 }
 
-/// Startet eine neue Session und zeigt sie.
+/// Starts a new session and shows it.
 pub fn new_session(name: Option<String>, command: &[OsString]) -> Result<u8> {
     require_terminal()?;
     surrounding()?;
@@ -98,8 +98,8 @@ pub fn new_session(name: Option<String>, command: &[OsString]) -> Result<u8> {
     go_to(&id, true)
 }
 
-/// Welche Sessions mit `wanted` gemeint sein können: eine Nummer oder alle
-/// mit diesem Namen.
+/// The sessions `wanted` may refer to: one number, or all sessions with this
+/// name.
 fn matching(wanted: &str) -> Result<Vec<Info>> {
     let mut sessions = session::all()?;
     let number = wanted.parse::<u32>().ok();
@@ -108,12 +108,12 @@ fn matching(wanted: &str) -> Result<Vec<Info>> {
         None => s.name == wanted,
     });
     if sessions.is_empty() {
-        bail!("keine Session {wanted}");
+        bail!("no session {wanted}");
     }
     Ok(sessions)
 }
 
-/// Bei mehreren Kandidaten entscheidet der Benutzer.
+/// With several candidates the user decides.
 fn choose(mut candidates: Vec<Info>) -> Result<Option<Info>> {
     if candidates.len() < 2 {
         return Ok(candidates.pop());
@@ -124,8 +124,7 @@ fn choose(mut candidates: Vec<Info>) -> Result<Option<Info>> {
         .find(|s| Some(&s.id) == chosen.as_ref()))
 }
 
-/// Verbindet sich wieder. Mit `take_over` kommen auch verbundene Sessions in
-/// Frage.
+/// Reattaches. With `take_over`, attached sessions qualify as well.
 pub fn resume(wanted: Option<String>, take_over: bool) -> Result<u8> {
     require_terminal()?;
     let current = surrounding()?;
@@ -139,13 +138,13 @@ pub fn resume(wanted: Option<String>, take_over: bool) -> Result<u8> {
     if let Some(name) = own
         && candidates.is_empty()
     {
-        bail!("das ist bereits die Session {name}");
+        bail!("this already is session {name}");
     }
     candidates.retain(|s| take_over || !s.attached);
     if candidates.is_empty() {
         match wanted {
-            Some(wanted) => bail!("Session {wanted} ist bereits verbunden"),
-            None => bail!("keine passende Session"),
+            Some(wanted) => bail!("session {wanted} is already attached"),
+            None => bail!("no matching session"),
         }
     }
     resume_one(candidates, take_over)
@@ -161,17 +160,17 @@ fn resume_one(candidates: Vec<Info>, take_over: bool) -> Result<u8> {
     go_to(&target.id, false)
 }
 
-/// Verbindet sich mit der Session dieses Namens oder legt sie an. Ohne
-/// `take_over` bleiben verbundene Sessions unangetastet.
+/// Attaches to the session of this name or creates it. Without `take_over`,
+/// attached sessions are left alone.
 pub fn resume_or_new(name: &str, take_over: bool) -> Result<u8> {
     require_terminal()?;
     let current = surrounding()?;
     let mut candidates = session::all()?;
     candidates.retain(|s| s.name == name);
     if candidates.iter().any(|s| Some(&s.id) == current.as_ref()) {
-        bail!("das ist bereits die Session {name}");
+        bail!("this already is session {name}");
     }
-    // Eine getrennte Session geht vor, bevor jemand verdrängt wird.
+    // A detached session is preferred over pushing somebody out.
     if candidates.iter().any(|s| !s.attached) || !take_over {
         candidates.retain(|s| !s.attached);
     }
@@ -185,15 +184,15 @@ pub fn detach(wanted: &str) -> Result<u8> {
     let mut candidates = matching(wanted)?;
     candidates.retain(|s| s.attached);
     if candidates.is_empty() {
-        bail!("Session {wanted} ist nicht verbunden");
+        bail!("session {wanted} is not attached");
     }
     let Some(target) = choose(candidates)? else {
         return Ok(1);
     };
     if !session::detach(&target.id)? {
-        bail!("Session {} ist nicht verbunden", target.name);
+        bail!("session {} is not attached", target.name);
     }
-    println!("Session {} getrennt.", target.name);
+    println!("Session {} detached.", target.name);
     Ok(0)
 }
 
@@ -202,20 +201,20 @@ pub fn quit(wanted: &str) -> Result<u8> {
         return Ok(1);
     };
     session::kill(&target.id)?;
-    println!("Session {} beendet.", target.name);
+    println!("Session {} terminated.", target.name);
     Ok(0)
 }
 
 pub fn list() -> Result<u8> {
     let sessions = session::all()?;
     if sessions.is_empty() {
-        println!("Keine Sessions.");
+        println!("No sessions.");
         return Ok(0);
     }
     let lines = table(
         &sessions,
         |s| {
-            if s.attached { "verbunden" } else { "getrennt" }
+            if s.attached { "attached" } else { "detached" }
         },
     );
     for line in lines {
@@ -228,31 +227,31 @@ enum Event {
     Input(Vec<u8>),
     Resize,
     Terminate,
-    /// Nachricht der Verbindung mit dieser laufenden Nummer, `None` bei Abriss.
+    /// Message of the connection with this serial number, `None` if it broke.
     Server(u64, Option<Message>),
 }
 
-/// Die Verbindung zu einer Session.
+/// The connection to a session.
 struct Link {
     serial: u64,
     info: Info,
-    /// Ein eigener Thread schreibt, damit die Ereignisschleife nie am Socket
-    /// hängt.
+    /// A separate thread writes, so the event loop never blocks on the
+    /// socket.
     outgoing: Sender<Message>,
     stream: Stream,
 }
 
 impl Link {
     fn open(id: &str, serial: u64, events: &SyncSender<Event>) -> Result<Self> {
-        let info = session::query(id.to_owned())
-            .with_context(|| format!("Session {id} nicht erreichbar"))?;
+        let info =
+            session::query(id.to_owned()).with_context(|| format!("cannot reach session {id}"))?;
         let mut stream = session::open(id)?;
         let (rows, cols) = child_size()?;
         Message::Attach { rows, cols }.write(&mut stream)?;
         match Message::read(&mut stream)? {
             Message::Attached => {}
-            Message::Busy => bail!("Session {} ist bereits verbunden", info.name),
-            _ => bail!("unerwartete Antwort der Session {}", info.name),
+            Message::Busy => bail!("session {} is already attached", info.name),
+            _ => bail!("unexpected reply from session {}", info.name),
         }
         let mut reader = stream.try_clone()?;
         let events = events.clone();
@@ -283,7 +282,7 @@ impl Link {
     }
 
     fn send(&self, message: Message) {
-        // Ein Abriss fällt beim Lesen auf.
+        // A broken connection shows up when reading.
         let _ = self.outgoing.send(message);
     }
 }
@@ -294,27 +293,27 @@ impl Drop for Link {
     }
 }
 
-/// Ein offenes Overlay.
+/// An open overlay.
 struct Menu {
     overlay: Overlay,
-    /// Die Session lief im Vollbild: Dann wird über ihr Bild gezeichnet, und
-    /// es muss danach wiederhergestellt werden.
+    /// The session was in full screen mode: the menu is drawn over it, and the
+    /// picture has to be restored afterwards.
     over_fullscreen: bool,
-    /// Ausgabe, die währenddessen ankam.
+    /// Output that arrived in the meantime.
     held: Vec<u8>,
-    /// Das Bild der Session, vor dem das Menü steht.
+    /// The picture of the session behind the menu.
     background: Vec<u8>,
 }
 
-/// Schiebt den bisherigen Inhalt ins Scrollback. Eine neue Session bringt kein
-/// Abbild mit; so stimmen ihr Bild und das Terminal von Anfang an überein.
+/// Pushes the previous content into the scrollback. A new session comes without
+/// a snapshot; this way its picture and the terminal match from the start.
 fn make_room() -> io::Result<()> {
     let (cols, rows) = terminal::size()?;
     let newlines = "\n".repeat(rows.into());
     show(format!("\x1b[0m\x1b[{rows};{cols}H{newlines}\x1b[H").as_bytes())
 }
 
-/// Wie die Verbindung geendet hat.
+/// How the connection ended.
 enum End {
     Exit(u8),
     Detached,
@@ -329,14 +328,14 @@ struct Client {
     modes: Modes,
     status: Option<StatusLine>,
     konsole: bool,
-    /// Die Session wurde von hier aus gekillt.
+    /// The session was killed from here.
     killed: bool,
-    /// Zuvor gezeigte Sessions, die letzte zuhinterst.
+    /// Sessions shown before, the latest one last.
     visited: Vec<String>,
 }
 
 impl Client {
-    /// Titel und Zustand für eine frisch verbundene Session.
+    /// Title and state for a freshly attached session.
     fn enter(&mut self) -> io::Result<()> {
         self.modes = Modes::new();
         self.show_title()?;
@@ -350,7 +349,7 @@ impl Client {
         Ok(())
     }
 
-    /// Nummer und Name der Session kommen in den Fenstertitel.
+    /// Number and name of the session go into the window title.
     fn show_title(&mut self) -> io::Result<()> {
         self.title = Title::new(self.link.info.number, &self.link.info.name);
         show(&self.title.show())
@@ -380,7 +379,7 @@ impl Client {
         let over_fullscreen = self.modes.fullscreen();
         let mut overlay = Overlay::new(session::all()?, &self.link.info.id);
         if self.link.info.outdated {
-            overlay.message = "Diese Session läuft mit einer älteren Version.".to_owned();
+            overlay.message = "This session runs an older version.".to_owned();
         }
         if !over_fullscreen {
             show(b"\x1b[?1049h")?;
@@ -402,14 +401,14 @@ impl Client {
             return Ok(());
         };
         let (cols, rows) = terminal::size()?;
-        // Das Bild beginnt selbst mit dem Löschen. Ohne Bild bleibt stehen,
-        // was da ist; nur ältere Sessions liefern nie eines.
+        // The picture starts by clearing the screen itself. Without a picture,
+        // leave what is there; only older sessions never deliver one.
         let clear: &[u8] = if self.link.info.outdated {
             b"\x1b[0m\x1b[2J"
         } else {
             b""
         };
-        // `?2026` hält die Anzeige an, bis alles gezeichnet ist.
+        // `?2026` holds back the display until everything is drawn.
         show(
             &[
                 b"\x1b[?2026h",
@@ -442,7 +441,7 @@ impl Client {
         Ok(())
     }
 
-    /// Ändert kurz die Größe, damit Vollbildprogramme neu zeichnen.
+    /// Changes the size briefly so that full screen programs repaint.
     fn wiggle(&self) -> io::Result<()> {
         let (rows, cols) = child_size()?;
         let smaller = rows.saturating_sub(1).max(1);
@@ -456,7 +455,7 @@ impl Client {
     }
 
     fn switch(&mut self, id: &str) -> Result<()> {
-        // Erst verbinden: Scheitert das, bleibt alles beim Alten.
+        // Attach first: if that fails, nothing changes.
         let link = Link::open(id, self.link.serial + 1, &self.events)?;
         if let Some(menu) = self.menu.take()
             && !menu.over_fullscreen
@@ -472,8 +471,8 @@ impl Client {
         Ok(())
     }
 
-    /// Das Bild der Session ist da: als Hintergrund des Menüs oder, nach dem
-    /// Schließen über einem Vollbildprogramm, um dieses wiederherzustellen.
+    /// The picture of the session has arrived: as background of the menu or, after
+    /// closing it over a full screen program, to restore that program.
     fn screen(&mut self, bytes: Vec<u8>) -> io::Result<()> {
         if let Some(menu) = &mut self.menu {
             menu.background = bytes;
@@ -481,12 +480,12 @@ impl Client {
         } else if self.modes.fullscreen() {
             show(&bytes)
         } else {
-            // Der normale Bildschirm ist schon wieder da.
+            // The normal screen is back already.
             Ok(())
         }
     }
 
-    /// Wechselt zu einer eben angelegten Session.
+    /// Switches to a session that was just created.
     fn switch_fresh(&mut self, id: &str) -> Result<()> {
         self.switch(id)?;
         Ok(make_room()?)
@@ -497,7 +496,7 @@ impl Client {
         self.switch_fresh(&id)
     }
 
-    /// Ein Wechsel, den ein Aufruf innerhalb der Session verlangt.
+    /// A switch requested by a call inside the session.
     fn switch_on_request(&mut self, id: &str, fresh: bool) -> Result<()> {
         self.close_menu()?;
         let result = if fresh {
@@ -515,8 +514,8 @@ impl Client {
         Ok(())
     }
 
-    /// Nach dem Ende der Session zurück zur vorherigen, sofern es sie noch
-    /// gibt und sie frei ist.
+    /// Goes back to the previous session after this one ended, if it still exists
+    /// and is free.
     fn go_back(&mut self) -> Result<bool> {
         while let Some(id) = self.visited.pop() {
             self.close_menu()?;
@@ -561,7 +560,7 @@ impl Client {
                 Ok(())
             }),
         };
-        // Bleibt das Menü offen, zeigt es den neuen Stand und etwaige Fehler.
+        // If the menu stays open, it shows the new state and possible errors.
         if let Some(menu) = &mut self.menu {
             menu.overlay.refresh(session::all()?);
             if let Err(error) = result {
@@ -636,7 +635,7 @@ fn attach(id: &str, fresh: bool) -> Result<u8> {
     let link = Link::open(id, 0, &events)?;
     let raw = RawMode::enable()?;
 
-    // Wird spuk beendet, soll das Terminal trotzdem wiederhergestellt werden.
+    // The terminal has to be restored even if spuk is terminated.
     let terminating = events.clone();
     platform::watch_terminate(move || {
         let _ = terminating.send(Event::Terminate);
@@ -688,13 +687,13 @@ fn attach(id: &str, fresh: bool) -> Result<u8> {
     let name = &client.link.info.name;
     match end? {
         End::Detached => {
-            println!("\n[spuk: von Session {name} getrennt]");
+            println!("\n[spuk: detached from session {name}]");
             Ok(0)
         }
         End::Exit(code) => {
-            println!("[spuk: Session {name} beendet]");
+            println!("[spuk: session {name} ended]");
             Ok(if client.killed { 0 } else { code })
         }
-        End::Lost => bail!("Verbindung zur Session verloren"),
+        End::Lost => bail!("lost the connection to the session"),
     }
 }

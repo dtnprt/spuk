@@ -1,15 +1,15 @@
-//! Statuszeile in der untersten Terminalzeile.
+//! Status line in the bottom row of the terminal.
 //!
-//! Die Shell bekommt eine Zeile weniger, und der Scrollbereich des Terminals
-//! endet oberhalb der Statuszeile. Dafür wird die Ausgabe gefiltert:
-//! Sequenzen, die in die unterste Zeile reichen würden, werden begrenzt, und
-//! nach Löschen, Reset oder Bildschirmwechsel wird neu gezeichnet. Gezeichnet
-//! wird nie mitten in einer Escape-Sequenz oder einem UTF-8-Zeichen.
+//! The shell gets one row less, and the scroll region of the terminal ends
+//! above the status line. To keep it that way the output is filtered:
+//! sequences reaching into the bottom row are clamped, and after clearing,
+//! reset or screen changes the line is redrawn. Drawing never happens in the
+//! middle of an escape sequence or a UTF-8 character.
 
 use std::io::Write;
 use std::num::NonZeroU16;
 
-/// Längere CSI-Sequenzen werden ungeprüft durchgereicht.
+/// Longer CSI sequences are passed through unchecked.
 const MAX_SEQUENCE: usize = 256;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -18,7 +18,7 @@ enum State {
     Escape,
     EscapeIntermediate,
     Csi,
-    /// OSC, DCS und ähnliche Zeichenketten.
+    /// OSC, DCS and similar strings.
     Text {
         escape: bool,
     },
@@ -40,7 +40,7 @@ fn nonzero(value: u16) -> NonZeroU16 {
     NonZeroU16::new(value).unwrap_or(NonZeroU16::MIN)
 }
 
-/// Zeilen, die der Shell bleiben. In winzigen Terminals entfällt die Statuszeile.
+/// Rows left for the shell. Tiny terminals get no status line.
 pub fn child_rows(rows: u16) -> u16 {
     if rows > 2 { rows - 1 } else { rows }
 }
@@ -64,7 +64,7 @@ impl StatusLine {
         child_rows(self.rows) < self.rows
     }
 
-    /// Schafft Platz, ohne den bisherigen Bildschirminhalt zu verlieren.
+    /// Makes room without losing the previous screen content.
     pub fn start(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
         let _ = write!(
@@ -78,7 +78,7 @@ impl StatusLine {
         out
     }
 
-    /// Verarbeitet Ausgabe der Shell und liefert, was ans Terminal geht.
+    /// Processes output of the shell and returns what goes to the terminal.
     pub fn output(&mut self, bytes: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(bytes.len() + 128);
         for &byte in bytes {
@@ -90,7 +90,7 @@ impl StatusLine {
 
     pub fn resize(&mut self, rows: u16, cols: u16) -> Vec<u8> {
         let mut out = Vec::new();
-        // Die alte Statuszeile stünde sonst mitten im größeren Fenster.
+        // Otherwise the old status line would end up in the middle of the window.
         if self.visible() && rows > self.rows && self.at_boundary() {
             let (row, col) = self.screen.screen().cursor_position();
             let _ = write!(
@@ -113,7 +113,7 @@ impl StatusLine {
         out
     }
 
-    /// Gibt dem Terminal den vollen Scrollbereich zurück und löscht die Zeile.
+    /// Gives the terminal its full scroll region back and erases the line.
     pub fn finish(&mut self) -> Vec<u8> {
         let (row, col) = self.screen.screen().cursor_position();
         let mut out = Vec::new();
@@ -135,7 +135,7 @@ impl StatusLine {
         }
         let screen = self.screen.screen();
         let (row, col) = screen.cursor_position();
-        // Ein anstehender Zeilenumbruch ginge beim Versetzen des Cursors verloren.
+        // A pending line wrap would be lost by moving the cursor.
         if col >= self.cols {
             return;
         }
@@ -234,11 +234,11 @@ impl StatusLine {
         }
     }
 
-    /// Prüft eine vollständige CSI-Sequenz und begrenzt sie bei Bedarf.
+    /// Checks a complete CSI sequence and clamps it if necessary.
     fn adjust(&mut self, sequence: Vec<u8>) -> Vec<u8> {
         let (&last, body) = sequence[2..]
             .split_last()
-            .expect("Sequenz hat ein Endzeichen");
+            .expect("sequence has a final byte");
         match (body, last) {
             (_, b'J') => self.redraw = true,
             (b"?47" | b"?1047" | b"?1049", b'h' | b'l') | (b"!", b'p') => {
@@ -280,7 +280,7 @@ impl StatusLine {
 mod tests {
     use super::*;
 
-    /// Ein "echtes" Terminal mit 5 Zeilen, das die gefilterte Ausgabe anzeigt.
+    /// A "real" terminal with 5 rows showing the filtered output.
     fn setup() -> (StatusLine, vt100::Parser) {
         let mut status = StatusLine::new(5, 20, " spuk".into());
         let mut terminal = vt100::Parser::new(nonzero(5), nonzero(20), 0);
@@ -301,43 +301,39 @@ mod tests {
     }
 
     #[test]
-    fn scrollen_laesst_die_statuszeile_stehen() {
+    fn scrolling_keeps_the_status_line() {
         let (mut status, mut terminal) = setup();
         feed(&mut status, &mut terminal, b"1\r\n2\r\n3\r\n4\r\n5\r\n6");
         assert_eq!(lines(&terminal), ["3", "4", "5", "6", " spuk"]);
     }
 
     #[test]
-    fn loeschen_zeichnet_neu_und_behaelt_den_cursor() {
+    fn clearing_redraws_and_keeps_the_cursor() {
         let (mut status, mut terminal) = setup();
-        feed(&mut status, &mut terminal, b"alt\x1b[H\x1b[2Jneu");
-        assert_eq!(lines(&terminal), ["neu", "", "", "", " spuk"]);
+        feed(&mut status, &mut terminal, b"old\x1b[H\x1b[2Jnew");
+        assert_eq!(lines(&terminal), ["new", "", "", "", " spuk"]);
         assert_eq!(terminal.screen().cursor_position(), (0, 3));
     }
 
     #[test]
-    fn spruenge_und_scrollbereich_werden_begrenzt() {
+    fn jumps_and_scroll_region_are_clamped() {
         let (mut status, mut terminal) = setup();
-        feed(
-            &mut status,
-            &mut terminal,
-            b"\x1b[r\x1b[999;1Hunten\nweiter",
-        );
+        feed(&mut status, &mut terminal, b"\x1b[r\x1b[999;1Hbelow\nmore");
         assert_eq!(lines(&terminal)[4], " spuk");
-        assert_eq!(lines(&terminal)[2], "unten");
+        assert_eq!(lines(&terminal)[2], "below");
     }
 
     #[test]
-    fn zerteilte_sequenzen_und_zeichen_bleiben_heil() {
+    fn split_sequences_and_characters_survive() {
         let (mut status, mut terminal) = setup();
-        for byte in "\x1b[2J\x1b[Hä€\x1b]0;titel\x07ok".as_bytes() {
+        for byte in "\x1b[2J\x1b[Hä€\x1b]0;title\x07ok".as_bytes() {
             feed(&mut status, &mut terminal, &[*byte]);
         }
         assert_eq!(lines(&terminal), ["ä€ok", "", "", "", " spuk"]);
     }
 
     #[test]
-    fn groessenaenderung_verschiebt_die_zeile() {
+    fn resizing_moves_the_line() {
         let (mut status, mut terminal) = setup();
         terminal.screen_mut().set_size(nonzero(8), nonzero(20));
         terminal.process(&status.resize(8, 20));

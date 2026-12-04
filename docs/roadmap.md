@@ -1,15 +1,13 @@
 # Roadmap
 
-- [x] 1. Modulstruktur mit `platform/`, dann PTY und Raw-Mode: Shell starten und durchreichen, inklusive Größenänderung
-- [x] 2. Daemon und Socket: Sessions überleben das Schließen des Terminals
-- [x] 3. Kommandozeile und Tasten laut [Bedienung](bedienung.md)
-- [x] 4. Bildschirminhalt beim Reattach wiederherstellen
-- [x] 5. Overlay mit Pfeiltasten
-- [ ] 6. Feinschliff: verwaiste Sockets, Integrationstests, Test mit `vim` und `htop`, PKGBUILD
-- [ ] 7. Windows-Unterstützung laut [Windows](windows.md)
+- [x] 1. Module structure with `platform/`, then PTY and raw mode: start a shell and pass it through, including resizing
+- [x] 2. Daemon and socket: sessions survive closing the terminal
+- [x] 3. Command line and keys as described in [Usage](usage.md)
+- [x] 4. Restore the screen content on reattach
+- [x] 5. Overlay with arrow keys
+- [ ] 6. Polish: tests with `vim` and `htop`, PKGBUILD
+- [ ] 7. Windows support as described in [Windows](windows.md)
 
-Nach Meilenstein 3 ist spuk benutzbar.
+## Later
 
-## Später
-
-- [ ] Statuszeile wieder aufgreifen (Code vorhanden, abgeschaltet)
+- [ ] Take up the status line again (code present, switched off)

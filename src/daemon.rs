@@ -1,5 +1,5 @@
-//! Der Daemon einer Session: hält PTY und Shell und bedient höchstens einen
-//! verbundenen Client.
+//! The daemon of a session: holds PTY and shell and serves at most one
+//! attached client.
 
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
@@ -18,9 +18,9 @@ use crate::protocol::Message;
 use crate::session::check_name;
 use crate::terminal::{Splitter, Terminal, Vt100};
 
-/// So viel Ausgabe wird höchstens aufgehoben, bis der erste Client da ist.
+/// At most this much output is kept until the first client arrives.
 const BACKLOG_LIMIT: usize = 256 * 1024;
-/// Größere Ausgaben werden auf mehrere Nachrichten verteilt.
+/// Larger output is split into several messages.
 const CHUNK: usize = 64 * 1024;
 
 struct Client {
@@ -34,7 +34,7 @@ struct State {
     client: Option<Client>,
     backlog: Vec<u8>,
     attach_count: u64,
-    /// Wird beim Schreiben der letzten Nachricht an den Client erfüllt.
+    /// Resolves once the last message to the client has been written.
     writer_done: Option<Receiver<()>>,
 }
 
@@ -45,7 +45,7 @@ struct Session {
     master: Mutex<Box<dyn MasterPty + Send>>,
     input: Mutex<Box<dyn Write + Send>>,
     shell_pid: Option<u32>,
-    /// Womit die Session gestartet wurde.
+    /// What the session was started with.
     started_with: String,
     shell_exited: AtomicBool,
     killed: AtomicBool,
@@ -60,8 +60,8 @@ fn pty_size(rows: u16, cols: u16) -> PtySize {
     }
 }
 
-/// Name einer Session, die einen Befehl ausführt: der Programmname, soweit er
-/// als Sessionname taugt.
+/// Name of a session running a command: the program name, as far as it is
+/// usable as a session name.
 fn name_for(program: &OsString) -> Option<String> {
     let file = Path::new(program).file_name().unwrap_or(program);
     let name: String = file
@@ -74,8 +74,8 @@ fn name_for(program: &OsString) -> Option<String> {
     check_name(name).is_ok().then(|| name.to_owned())
 }
 
-/// Startet Shell oder Befehl und Socket, meldet dem Aufrufer die Adresse und
-/// läuft, bis die Session endet.
+/// Starts shell or command and socket, reports the address to the caller and
+/// runs until the session ends.
 pub fn run(rows: u16, cols: u16, name: Option<String>, command: &[OsString]) -> Result<()> {
     platform::detach_from_terminal()?;
     if let Some(name) = &name {
@@ -109,7 +109,7 @@ fn serve(claim: Claim, name: String, rows: u16, cols: u16, argv: &[OsString]) ->
     let mut child = pair
         .slave
         .spawn_command(command)
-        .with_context(|| format!("{} lässt sich nicht starten", program.to_string_lossy()))?;
+        .with_context(|| format!("cannot start {}", program.to_string_lossy()))?;
     drop(pair.slave);
 
     let reader = pair.master.try_clone_reader()?;
@@ -135,7 +135,7 @@ fn serve(claim: Claim, name: String, rows: u16, cols: u16, argv: &[OsString]) ->
         killed: AtomicBool::new(false),
     });
 
-    // Erst jetzt ist die Session benutzbar.
+    // Only now the session is usable.
     let mut stdout = io::stdout();
     writeln!(stdout, "{id}")?;
     stdout.flush()?;
@@ -157,10 +157,10 @@ fn serve(claim: Claim, name: String, rows: u16, cols: u16, argv: &[OsString]) ->
 
     let code = u8::try_from(child.wait()?.exit_code()).unwrap_or(1);
     session.shell_exited.store(true, Ordering::SeqCst);
-    // Hintergrundprozesse können das PTY offen halten, daher nicht endlos warten.
+    // Background processes may keep the PTY open, so do not wait forever.
     let _ = output_done.recv_timeout(Duration::from_millis(500));
 
-    // Endet die Shell sofort, soll der erste Client das noch erfahren.
+    // If the shell exits at once, the first client should still learn about it.
     let deadline = Instant::now() + Duration::from_secs(2);
     while !session.killed.load(Ordering::SeqCst)
         && session.state.lock().unwrap().attach_count == 0
@@ -195,8 +195,8 @@ fn forward_output(session: &Session, mut reader: Box<dyn Read + Send>) {
         if bytes.is_empty() {
             continue;
         }
-        // Zustand und Empfänger gehören zusammen: Was ein neuer Client nicht
-        // im Abbild bekommt, wird ihm danach geschickt.
+        // State and receiver belong together: whatever a new client does not get
+        // with the snapshot is sent to it afterwards.
         let sender = {
             let mut state = session.state.lock().unwrap();
             state.terminal.process(&bytes);
@@ -207,7 +207,7 @@ fn forward_output(session: &Session, mut reader: Box<dyn Read + Send>) {
             }
             state.client.as_ref().map(|client| client.sender.clone())
         };
-        // Außerhalb der Sperre: Ein langsamer Client bremst nur die Ausgabe.
+        // Outside the lock: a slow client only slows down the output.
         if let Some(sender) = sender {
             let _ = sender.send(Message::Output(bytes));
         }
@@ -248,8 +248,8 @@ fn handle(session: &Session, mut stream: Stream) {
         }
         Ok(Message::Kill) => {
             kill(session);
-            // Die Verbindung bleibt offen, bis der Daemon endet: So erfährt
-            // der Aufrufer, wann die Session wirklich weg ist.
+            // The connection stays open until the daemon exits: that is how the caller
+            // learns that the session is really gone.
             let _ = Message::read(&mut stream);
         }
         _ => {}
@@ -272,7 +272,7 @@ fn attach(session: &Session, mut stream: Stream, rows: u16, cols: u16) {
         state.attach_count += 1;
         let id = state.attach_count;
         state.terminal.resize(rows, cols);
-        // Der erste Client bekommt die Ausgabe unverändert, spätere ein Abbild.
+        // The first client gets the output unchanged, later ones a snapshot.
         let initial = if id == 1 {
             std::mem::take(&mut state.backlog)
         } else {
@@ -301,7 +301,7 @@ fn attach(session: &Session, mut stream: Stream, rows: u16, cols: u16) {
         let _ = done.send(());
     });
 
-    // Kurz eine andere Größe, damit Vollbildprogramme neu zeichnen.
+    // A different size for a moment, so that full screen programs repaint.
     if fullscreen {
         resize_pty(session, rows.saturating_sub(1).max(1), cols);
         thread::sleep(Duration::from_millis(50));
@@ -348,7 +348,7 @@ fn status(session: &Session) -> Message {
     }
 }
 
-/// Schickt dem Client den sichtbaren Bildschirm.
+/// Sends the visible screen to the client.
 fn redraw(session: &Session) {
     let (screen, sender) = {
         let state = session.state.lock().unwrap();
@@ -360,7 +360,7 @@ fn redraw(session: &Session) {
     }
 }
 
-/// Was gerade im Vordergrund läuft, sonst der Startbefehl.
+/// What is running in the foreground, otherwise the initial command.
 fn current_command(session: &Session) -> (u32, String) {
     platform::foreground_command(&**session.master.lock().unwrap()).unwrap_or_else(|| {
         let pid = session.shell_pid.unwrap_or(0);
@@ -368,19 +368,19 @@ fn current_command(session: &Session) -> (u32, String) {
     })
 }
 
-/// Trennt den verbundenen Client. Liefert `false`, wenn keiner verbunden war.
+/// Detaches the client. Returns `false` if none was attached.
 fn detach(session: &Session) -> bool {
     let Some(client) = session.state.lock().unwrap().client.take() else {
         return false;
     };
-    // Ein hängender Client darf den Daemon nicht aufhalten.
+    // A hanging client must not hold up the daemon.
     if client.sender.try_send(Message::Detached).is_err() {
         platform::disconnect(&client.stream);
     }
     true
 }
 
-/// Beendet die Shell: erst höflich, nach einer Sekunde mit Gewalt.
+/// Ends the shell: politely first, by force after a second.
 fn kill(session: &Session) {
     session.killed.store(true, Ordering::SeqCst);
     let Some(pid) = session.shell_pid else {

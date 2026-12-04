@@ -1,4 +1,4 @@
-//! Auswahlmenü auf der Kommandozeile, wenn ein Aufruf mehrere Sessions meint.
+//! Selection menu on the command line when a call matches several sessions.
 
 use std::io::{self, IsTerminal, Read, Write};
 
@@ -10,12 +10,12 @@ use crate::overlay::{fit, table, window};
 use crate::session::Info;
 use crate::theme::{CYAN, HIGHLIGHT, PINK, STRONG, paint};
 
-/// Lässt eine der Sessions wählen. `None` heißt abgebrochen.
+/// Lets the user choose one of the sessions. `None` means cancelled.
 pub fn pick(sessions: &[Info]) -> Result<Option<String>> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         let numbers: Vec<String> = sessions.iter().map(Info::number_text).collect();
         bail!(
-            "mehrere Sessions, bitte eine Nummer angeben: {}",
+            "several sessions, please give a number: {}",
             numbers.join(", ")
         );
     }
@@ -29,7 +29,7 @@ fn run(sessions: &[Info]) -> Result<Option<String>> {
     let mut lines = table(
         sessions,
         |s| {
-            if s.attached { "verbunden" } else { "getrennt" }
+            if s.attached { "attached" } else { "detached" }
         },
     );
     let header = lines.remove(0);
@@ -41,7 +41,7 @@ fn run(sessions: &[Info]) -> Result<Option<String>> {
         let (cols, rows) = terminal::size()?;
         let room = usize::from(rows).saturating_sub(4).max(1);
         let mut menu = vec![
-            format!("\x1b[{PINK}mWelche Session?\x1b[0m (↑↓, Enter, Esc)"),
+            format!("\x1b[{PINK}mWhich session?\x1b[0m (↑↓, Enter, Esc)"),
             format!("\x1b[{CYAN}m{}\x1b[0m", fit(&format!("   {header}"), cols)),
         ];
         menu.extend(window(&lines, selected, room).iter().map(|line| {
@@ -82,7 +82,7 @@ fn run(sessions: &[Info]) -> Result<Option<String>> {
     }
 }
 
-/// Löscht die zuletzt gezeichneten Zeilen.
+/// Erases the lines drawn last.
 fn erase(out: &mut impl Write, lines: usize) -> io::Result<()> {
     if lines > 0 {
         write!(out, "\x1b[{lines}A\r\x1b[J")?;

@@ -1,4 +1,4 @@
-//! Sessions finden, abfragen und beauftragen.
+//! Finding and querying sessions and giving them orders.
 
 use std::io;
 use std::time::Duration;
@@ -8,19 +8,19 @@ use anyhow::{Context, Result, bail};
 use crate::platform::{self, Stream};
 use crate::protocol::Message;
 
-/// So viele Zeichen eines Befehls zeigt eine Liste.
+/// How many characters of a command a list shows.
 const COMMAND_WIDTH: usize = 50;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Info {
-    /// Adresse der Session; bei aktuellen Versionen die Nummer.
+    /// Address of the session; with current versions the number.
     pub id: String,
     pub number: Option<u32>,
     pub name: String,
     pub pid: u32,
     pub attached: bool,
     pub command: String,
-    /// Ältere Versionen kennen weder Umbenennen noch Neuzeichnen.
+    /// Older versions support neither renaming nor repainting.
     pub outdated: bool,
 }
 
@@ -31,21 +31,21 @@ impl Info {
     }
 }
 
-/// Prüft einen vom Benutzer vergebenen Namen.
+/// Checks a name given by the user.
 pub fn check_name(name: &str) -> Result<()> {
     if name.is_empty() || name.len() > 64 || name.starts_with('-') {
-        bail!("ein Name hat 1 bis 64 Bytes und beginnt nicht mit -");
+        bail!("a name has 1 to 64 bytes and does not start with -");
     }
     if name.chars().any(char::is_control) {
-        bail!("ein Name enthält keine Steuerzeichen");
+        bail!("a name must not contain control characters");
     }
     if name.bytes().all(|byte| byte.is_ascii_digit()) {
-        bail!("reine Zahlen sind als Name den Sessionnummern vorbehalten");
+        bail!("plain numbers are reserved for session numbers");
     }
     Ok(())
 }
 
-/// Alle erreichbaren Sessions, nach Nummer sortiert.
+/// All reachable sessions, sorted by number.
 pub fn all() -> Result<Vec<Info>> {
     let mut sessions: Vec<Info> = platform::session_ids()?
         .into_iter()
@@ -56,7 +56,7 @@ pub fn all() -> Result<Vec<Info>> {
 }
 
 pub fn open(id: &str) -> Result<Stream> {
-    platform::connect(id).with_context(|| format!("Session {id} nicht erreichbar"))
+    platform::connect(id).with_context(|| format!("cannot reach session {id}"))
 }
 
 fn request(id: &str, message: &Message) -> Result<(Stream, io::Result<Message>)> {
@@ -91,13 +91,13 @@ pub fn query(id: String) -> Option<Info> {
     }
 }
 
-/// Trennt den verbundenen Client. Liefert `false`, wenn keiner verbunden war.
+/// Detaches the client. Returns `false` if none was attached.
 pub fn detach(id: &str) -> Result<bool> {
     Ok(request(id, &Message::Detach)?.1? == Message::Detached)
 }
 
-/// Schickt den Client der Session `from` zur Session `to`. Liefert `false`,
-/// wenn dort niemand verbunden ist.
+/// Sends the client of session `from` to session `to`. Returns `false` if
+/// nobody is attached there.
 pub fn switch_client(from: &str, to: &str, fresh: bool) -> Result<bool> {
     let message = Message::Switch {
         id: to.to_owned(),
@@ -106,12 +106,12 @@ pub fn switch_client(from: &str, to: &str, fresh: bool) -> Result<bool> {
     Ok(request(from, &message)?.1? == message)
 }
 
-/// Beendet die Session und wartet, bis sie weg ist.
+/// Ends the session and waits until it is gone.
 pub fn kill(id: &str) -> Result<()> {
-    // Der Daemon schließt die Verbindung, indem er endet.
+    // The daemon closes the connection by exiting.
     match request(id, &Message::Kill)?.1 {
         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(()),
-        _ => bail!("die Session reagiert nicht"),
+        _ => bail!("the session does not respond"),
     }
 }
 
@@ -119,11 +119,11 @@ pub fn rename(id: &str, name: &str) -> Result<()> {
     check_name(name)?;
     match request(id, &Message::Rename(name.to_owned()))?.1 {
         Ok(Message::Status { .. }) => Ok(()),
-        _ => bail!("die Session lässt sich nicht umbenennen (ältere Version?)"),
+        _ => bail!("the session cannot be renamed (older version?)"),
     }
 }
 
-/// Macht aus einem Befehl eine kurze Zeile ohne Steuerzeichen.
+/// Turns a command into a short line without control characters.
 pub fn shorten(command: &str) -> String {
     let clean: String = command
         .chars()
@@ -141,7 +141,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn befehle_werden_gekuerzt() {
+    fn commands_are_shortened() {
         assert_eq!(shorten("vim a\nb\x1b"), "vim a b ");
         let long = shorten(&"ä".repeat(80));
         assert_eq!(long.chars().count(), COMMAND_WIDTH);
@@ -149,8 +149,8 @@ mod tests {
     }
 
     #[test]
-    fn namen() {
-        assert!(check_name("mein bau/2").is_ok());
+    fn names() {
+        assert!(check_name("my build/2").is_ok());
         for bad in ["", "-x", "12", "a\x1bb"] {
             assert!(check_name(bad).is_err(), "{bad:?}");
         }

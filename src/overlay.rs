@@ -1,5 +1,5 @@
-//! Das Menü hinter `Ctrl+A` und die Auswahl bei mehrdeutigen Namen. Hier
-//! steht nur Zustand und Darstellung; ausgeführt wird im Client.
+//! The menu behind `Ctrl+A` and the choice between ambiguous names. Only state
+//! and rendering live here; the client carries things out.
 
 use unicode_width::UnicodeWidthChar;
 
@@ -30,23 +30,23 @@ enum Action {
 impl Action {
     fn label(self) -> &'static str {
         match self {
-            Self::Back => "Zurück",
-            Self::Switch => "Wechseln",
-            Self::Detach => "Trennen",
-            Self::Rename => "Umbenennen",
-            Self::Kill => "Killen",
+            Self::Back => "Back",
+            Self::Switch => "Switch",
+            Self::Detach => "Detach",
+            Self::Rename => "Rename",
+            Self::Kill => "Kill",
         }
     }
 }
 
 enum View {
     List,
-    /// `shortcut`: über die Taste `k` geöffnet, ein Nein schließt dann alles.
+    /// `shortcut`: opened with the `k` key, answering no then closes everything.
     Confirm {
         yes: bool,
         shortcut: bool,
     },
-    /// Name eingeben; `target` fehlt bei einer neuen Session.
+    /// Entering a name; `target` is missing for a new session.
     Name {
         target: Option<String>,
         text: String,
@@ -56,7 +56,7 @@ enum View {
 pub struct Overlay {
     sessions: Vec<Info>,
     current: String,
-    /// Index in `sessions`; dahinter liegt der Eintrag für eine neue Session.
+    /// Index into `sessions`; behind them lies the entry for a new session.
     selected: usize,
     action: usize,
     view: View,
@@ -76,7 +76,7 @@ impl Overlay {
         }
     }
 
-    /// Neue Liste, die Wahl bleibt möglichst auf derselben Session.
+    /// New list, keeping the same session selected if possible.
     pub fn refresh(&mut self, sessions: Vec<Info>) {
         let chosen = self.sessions.get(self.selected).map(|s| s.id.clone());
         self.selected = sessions
@@ -98,7 +98,7 @@ impl Overlay {
         }
     }
 
-    /// Verarbeitet Eingaben, bis etwas zu tun ist.
+    /// Processes input until there is something to do.
     pub fn input(&mut self, mut bytes: &[u8]) -> Option<Outcome> {
         while let Some((key, rest)) = next_key(bytes) {
             bytes = rest;
@@ -106,7 +106,7 @@ impl Overlay {
             if let Some(outcome) = self.key(key) {
                 return Some(outcome);
             }
-            // Vorab Getipptes darf eine Rückfrage nicht beantworten.
+            // Type-ahead must not answer a confirmation.
             if !confirming && matches!(self.view, View::Confirm { .. }) {
                 break;
             }
@@ -124,7 +124,7 @@ impl Overlay {
                         *yes = !*yes;
                         return None;
                     }
-                    Key::Char('y' | 'Y' | 'j' | 'J') => true,
+                    Key::Char('y' | 'Y') => true,
                     Key::Enter => *yes,
                     Key::Char('n' | 'N') | Key::Escape => false,
                     _ => return None,
@@ -174,7 +174,7 @@ impl Overlay {
             Key::Char('d') | Key::Ctrl('d') => return Some(Outcome::Detach),
             Key::Char('a') => return Some(Outcome::SendPrefix),
             Key::Char('k') | Key::Ctrl('k') => {
-                // Die Taste meint immer die eigene Session.
+                // The key always means the own session.
                 self.selected = self.sessions.iter().position(|s| s.id == self.current)?;
                 self.view = View::Confirm {
                     yes: false,
@@ -186,8 +186,8 @@ impl Overlay {
         None
     }
 
-    /// Die Tasten `1` bis `9` meinen die Sessions mit dieser Nummer, `0` die
-    /// zehnte.
+    /// The keys `1` to `9` mean the sessions with that number, `0` the tenth
+    /// one.
     fn jump(&mut self, digit: char) -> Option<Outcome> {
         let number = match digit.to_digit(10)? {
             0 => 10,
@@ -197,7 +197,7 @@ impl Overlay {
             Some(session) if session.id == self.current => Some(Outcome::Close),
             Some(session) => Some(Outcome::Switch(session.id.clone())),
             None => {
-                self.message = format!("Es gibt keine Session {number}.");
+                self.message = format!("There is no session {number}.");
                 None
             }
         }
@@ -232,7 +232,7 @@ impl Overlay {
         None
     }
 
-    /// Die Zeile unter der Liste: Knöpfe, Rückfrage oder Eingabefeld.
+    /// The line below the list: buttons, confirmation or input field.
     fn controls(&self) -> Vec<Part> {
         let button = |label: &str, active: bool, chosen: &'static str| {
             let style = if active { chosen } else { TEXT };
@@ -253,23 +253,23 @@ impl Overlay {
                     [gap(), button(action.label(), i == self.action, chosen)]
                 })
                 .collect(),
-            View::List => vec![gap(), button("Neue Session", true, BUTTON)],
+            View::List => vec![gap(), button("New session", true, BUTTON)],
             View::Confirm { yes, .. } => {
                 let name = self
                     .sessions
                     .get(self.selected)
                     .map_or("", |s| s.name.as_str());
                 vec![
-                    (ORANGE, format!(" Session {name} killen?  ")),
-                    button("Nein", !yes, BUTTON),
+                    (ORANGE, format!(" Kill session {name}?  ")),
+                    button("No", !yes, BUTTON),
                     gap(),
-                    button("Ja", *yes, DANGER),
+                    button("Yes", *yes, DANGER),
                 ]
             }
             View::Name { target, text } => {
                 let question = match target {
-                    None => "Name der neuen Session",
-                    Some(_) => "Neuer Name",
+                    None => "Name of the new session",
+                    Some(_) => "New name",
                 };
                 vec![
                     (CYAN, format!(" {question}: ")),
@@ -280,36 +280,36 @@ impl Overlay {
         }
     }
 
-    /// Je Zeile Paare aus Taste und Wirkung.
+    /// Per line, pairs of key and effect.
     fn hints(&self) -> [&'static [(&'static str, &'static str)]; 2] {
         match self.view {
             View::List => [
                 &[
-                    ("↑↓", "Session"),
-                    ("←→", "Aktion"),
+                    ("↑↓", "session"),
+                    ("←→", "action"),
                     ("Enter", "OK"),
-                    ("Esc", "zurück"),
+                    ("Esc", "back"),
                 ],
                 &[
-                    ("1-9,0", "wechseln"),
-                    ("d", "trennen"),
-                    ("k", "killen"),
+                    ("1-9,0", "switch"),
+                    ("d", "detach"),
+                    ("k", "kill"),
                     ("a", "Ctrl+A"),
                 ],
             ],
             View::Confirm { .. } => [
-                &[("←→", "wählen"), ("Enter", "OK"), ("Esc", "zurück")],
-                &[("y", "ja"), ("n", "nein")],
+                &[("←→", "choose"), ("Enter", "OK"), ("Esc", "back")],
+                &[("y", "yes"), ("n", "no")],
             ],
             View::Name { target: None, .. } => [
-                &[("Enter", "OK"), ("Esc", "zurück")],
-                &[("", "Der Name darf leer bleiben.")],
+                &[("Enter", "OK"), ("Esc", "back")],
+                &[("", "The name may stay empty.")],
             ],
-            View::Name { .. } => [&[("Enter", "OK"), ("Esc", "zurück")], &[]],
+            View::Name { .. } => [&[("Enter", "OK"), ("Esc", "back")], &[]],
         }
     }
 
-    /// Zeichnet das Menü als Kasten in die Mitte eines leeren Bildschirms.
+    /// Draws the menu as a box in the middle of the screen.
     pub fn render(&self, rows: u16, cols: u16) -> String {
         let (rows, cols) = (usize::from(rows), usize::from(cols));
         let inner = cols.saturating_sub(4).clamp(1, 76);
@@ -321,9 +321,9 @@ impl Overlay {
             .fold("NAME".len(), usize::max)
             .min(20);
         let header = format!(
-            "   NR  {}  {:<9}  BEFEHL",
+            "   NR  {}  {:<9}  COMMAND",
             column("NAME", name_width),
-            "ZUSTAND"
+            "STATE"
         );
         let mut entries: Vec<Vec<Part>> = self
             .sessions
@@ -331,13 +331,13 @@ impl Overlay {
             .enumerate()
             .map(|(i, s)| {
                 let (style, state) = if s.id == self.current {
-                    (GREEN, "aktuell")
+                    (GREEN, "current")
                 } else if s.attached {
-                    (ORANGE, "verbunden")
+                    (ORANGE, "attached")
                 } else {
-                    (COMMENT, "getrennt")
+                    (COMMENT, "detached")
                 };
-                // Auf der hinterlegten Zeile wäre Kommentargrau kaum lesbar.
+                // Comment grey would hardly be readable on the highlighted row.
                 let quiet = |style| {
                     if i == self.selected && style == COMMENT {
                         TEXT
@@ -356,7 +356,7 @@ impl Overlay {
             .collect();
         entries.push(vec![
             (PINK, marker(self.selected == self.sessions.len())),
-            (GREEN, "   +  neue Session".to_owned()),
+            (GREEN, "   +  new session".to_owned()),
         ]);
 
         let footer = if self.message.is_empty() { 8 } else { 9 };
@@ -406,14 +406,14 @@ fn marker(chosen: bool) -> String {
     if chosen { " ▸" } else { "  " }.to_owned()
 }
 
-/// Ein Textstück mit seiner Darstellung.
+/// A piece of text with its style.
 type Part = (&'static str, String);
 
 fn width(text: &str) -> usize {
     text.chars().filter_map(UnicodeWidthChar::width).sum()
 }
 
-/// So viel von `text`, wie in `room` Spalten passt.
+/// As much of `text` as fits into `room` columns.
 fn clip(text: &str, room: usize) -> String {
     let mut used = 0;
     text.chars()
@@ -424,14 +424,14 @@ fn clip(text: &str, room: usize) -> String {
         .collect()
 }
 
-/// Gekürzt und aufgefüllt auf genau `room` Spalten.
+/// Cut and padded to exactly `room` columns.
 fn column(text: &str, room: usize) -> String {
     let text = clip(text, room);
     let gap = room - width(&text);
     text + &" ".repeat(gap)
 }
 
-/// Eine Zeile im Kasten.
+/// One line inside the box.
 fn boxed(parts: &[Part], inner: usize, background: &str) -> String {
     let side = format!("{}│", paint(BACKGROUND, PURPLE));
     let mut line = side.clone();
@@ -454,7 +454,7 @@ fn border(left: char, title: &str, right: char, inner: usize) -> String {
     format!("{frame}{left}{accent}{title}{frame}{rest}{right}\x1b[0m")
 }
 
-/// Spalten der Session-Liste, die erste Zeile ist die Überschrift.
+/// Columns of the session list, the first line is the header.
 pub fn table(sessions: &[Info], state: impl Fn(&Info) -> &'static str) -> Vec<String> {
     let width = sessions
         .iter()
@@ -465,7 +465,7 @@ pub fn table(sessions: &[Info], state: impl Fn(&Info) -> &'static str) -> Vec<St
             .trim_end()
             .to_owned()
     };
-    let mut lines = vec![row("NR", "NAME", "PID", "ZUSTAND", "BEFEHL")];
+    let mut lines = vec![row("NR", "NAME", "PID", "STATE", "COMMAND")];
     lines.extend(sessions.iter().map(|s| {
         let pid = match s.pid {
             0 => "-".to_owned(),
@@ -482,7 +482,7 @@ pub fn table(sessions: &[Info], state: impl Fn(&Info) -> &'static str) -> Vec<St
     lines
 }
 
-/// Der sichtbare Ausschnitt einer Liste mit Markierung der Wahl.
+/// The visible part of a list with the choice marked.
 pub fn window(entries: &[String], selected: usize, room: usize) -> Vec<String> {
     let first = (selected + 1).saturating_sub(room);
     entries
@@ -497,7 +497,7 @@ pub fn window(entries: &[String], selected: usize, room: usize) -> Vec<String> {
         .collect()
 }
 
-/// Kürzt auf die Breite, damit nichts umbricht.
+/// Cuts to the width so that nothing wraps.
 pub fn fit(line: &str, cols: u16) -> String {
     line.chars()
         .take(usize::from(cols).saturating_sub(1))
@@ -528,7 +528,7 @@ mod tests {
     const RIGHT: &[u8] = b"\x1b[C";
 
     #[test]
-    fn kuerzel() {
+    fn shortcuts() {
         assert_eq!(overlay().input(b"d"), Some(Outcome::Detach));
         assert_eq!(overlay().input(b"a"), Some(Outcome::SendPrefix));
         assert_eq!(overlay().input(b"\x1b"), Some(Outcome::Close));
@@ -541,7 +541,7 @@ mod tests {
     }
 
     #[test]
-    fn alles_geht_mit_pfeiltasten() {
+    fn everything_works_with_arrow_keys() {
         let mut menu = overlay();
         menu.input(DOWN);
         assert_eq!(menu.input(b"\r"), Some(Outcome::Switch("2".into())));
@@ -554,12 +554,12 @@ mod tests {
 
         menu.input(DOWN);
         menu.input(b"\r");
-        menu.input(b"neu");
-        assert_eq!(menu.input(b"\r"), Some(Outcome::New(Some("neu".into()))));
+        menu.input(b"new");
+        assert_eq!(menu.input(b"\r"), Some(Outcome::New(Some("new".into()))));
     }
 
     #[test]
-    fn umbenennen_darf_kuerzelbuchstaben_enthalten() {
+    fn renaming_accepts_shortcut_letters() {
         let mut menu = overlay();
         menu.input(RIGHT);
         menu.input(RIGHT);
@@ -572,7 +572,7 @@ mod tests {
     }
 
     #[test]
-    fn kleine_terminals_zeigen_die_wahl() {
+    fn small_terminals_show_the_choice() {
         let sessions = (0..30).map(|i| info(&i.to_string(), "x")).collect();
         let screen = Overlay::new(sessions, "25").render(12, 40);
         assert!(screen.contains("▸"), "{screen:?}");
@@ -582,19 +582,19 @@ mod tests {
     }
 
     #[test]
-    fn ziffern_wechseln_zur_session() {
+    fn digits_switch_sessions() {
         let sessions = vec![info("1", "a"), info("2", "b"), info("10", "j")];
         let mut menu = Overlay::new(sessions, "1");
         assert_eq!(menu.input(b"2"), Some(Outcome::Switch("2".into())));
         assert_eq!(menu.input(b"0"), Some(Outcome::Switch("10".into())));
         assert_eq!(menu.input(b"1"), Some(Outcome::Close));
         assert_eq!(menu.input(b"7"), None);
-        assert!(menu.message.contains("keine Session 7"));
+        assert!(menu.message.contains("no session 7"));
     }
 
     #[test]
-    fn der_kasten_ist_buendig() {
-        let sessions = vec![info("1", "ein sehr langer Name mit 漢字"), info("2", "b")];
+    fn the_box_is_aligned() {
+        let sessions = vec![info("1", "a very long name with 漢字"), info("2", "b")];
         let screen = Overlay::new(sessions, "1").render(20, 60);
         let mut terminal = vt100::Parser::new(
             std::num::NonZeroU16::new(20).unwrap(),
@@ -613,14 +613,14 @@ mod tests {
     }
 
     #[test]
-    fn die_gewaehlte_zeile_ist_hinterlegt() {
+    fn the_selected_row_is_highlighted() {
         let screen = overlay().render(20, 60);
         assert!(screen.contains(&format!("{} ▸", paint(HIGHLIGHT, PINK))));
         assert_eq!(screen.matches('▸').count(), 1);
     }
 
     #[test]
-    fn keine_farbsequenz_ist_fuer_konsole_zu_lang() {
+    fn no_colour_sequence_is_too_long_for_konsole() {
         let mut menu = overlay();
         for input in [&b""[..], RIGHT, b"k"] {
             menu.input(input);

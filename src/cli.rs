@@ -1,29 +1,31 @@
-//! Argument-Parser für die screen-artigen Schalter.
+//! Argument parser for the screen-like switches.
 
 use std::ffi::OsString;
 
-/// Interner Schalter, mit dem sich spuk selbst als Daemon startet.
+/// Internal switch spuk uses to start itself as a daemon.
 pub const DAEMON_FLAG: &str = "--daemon";
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
-    /// Neue Session, auf Wunsch mit Namen und Befehl. Ohne Befehl läuft die
-    /// Shell.
+    /// New session, optionally with a name and a command. Without a command it
+    /// runs the shell.
     New {
         name: Option<String>,
         command: Vec<OsString>,
     },
-    /// Sessions auflisten.
+    /// Print the version.
+    Version,
+    /// List sessions.
     List,
-    /// Wieder verbinden, auf Wunsch nach Trennen des anderen Clients.
+    /// Reattach, optionally after detaching the other client.
     Resume { name: Option<String>, detach: bool },
-    /// Wieder verbinden, sonst unter diesem Namen neu anlegen.
+    /// Reattach, or create a session of this name.
     ResumeOrNew { name: String, detach: bool },
-    /// Von außen trennen.
+    /// Detach from outside.
     Detach(String),
-    /// Session killen.
+    /// Kill a session.
     Quit(String),
-    /// Daemon einer neuen Session mit dieser Anfangsgröße.
+    /// Daemon of a new session with this initial size.
     Daemon {
         rows: u16,
         cols: u16,
@@ -33,7 +35,7 @@ pub enum Command {
 }
 
 pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, String> {
-    // Befehle behalten ihre ursprünglichen Bytes, etwa in Dateinamen.
+    // Commands keep their original bytes, for example in file names.
     let raw: Vec<OsString> = args.collect();
     let args: Vec<String> = raw
         .iter()
@@ -51,6 +53,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     };
     Ok(match args.as_slice() {
         [] => new(None, 0),
+        ["-v" | "--version"] => Command::Version,
         ["-ls"] => Command::List,
         ["-r"] => resume(None, false),
         ["-r", name] => resume(Some(name), false),
@@ -75,10 +78,10 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, String> {
                 name: Some(owned(name)).filter(|name| !name.is_empty()),
                 command: raw[4..].to_vec(),
             },
-            _ => return Err(owned("ungültige Größe")),
+            _ => return Err(owned("invalid size")),
         },
         [command, ..] if !command.starts_with('-') => new(None, 0),
-        _ => return Err(format!("unbekannter Aufruf: {}", args.join(" "))),
+        _ => return Err(format!("unknown invocation: {}", args.join(" "))),
     })
 }
 
@@ -91,7 +94,7 @@ mod tests {
     }
 
     #[test]
-    fn schalter() {
+    fn switches() {
         let name = || Some("x".to_owned());
         let new = |name, command: &[&str]| {
             Ok(Command::New {
@@ -110,6 +113,7 @@ mod tests {
             new(name(), &["top", "-d", "1"])
         );
         assert_eq!(parse_str(&["-ls"]), Ok(Command::List));
+        assert_eq!(parse_str(&["--version"]), Ok(Command::Version));
         assert_eq!(
             parse_str(&["-r", "x"]),
             Ok(Command::Resume {
@@ -139,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn unbekannter_schalter_ist_fehler() {
+    fn unknown_switch_is_an_error() {
         assert!(parse_str(&["-x"]).is_err());
         assert!(parse_str(&["-S", "x", "-X", "foo"]).is_err());
     }

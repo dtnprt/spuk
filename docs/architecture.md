@@ -1,0 +1,76 @@
+# Architecture
+
+## Processes
+
+- **Daemon (one per session):** holds PTY and shell, keeps track of the terminal state and listens on a Unix socket.
+- **Client:** puts the terminal into raw mode, passes input and output through and watches for `Ctrl+A`. The overlay runs in the client; switching sessions is a reconnect.
+
+## Sockets
+
+They live in `$XDG_RUNTIME_DIR/spuk/` with directory mode `0700`. Without `XDG_RUNTIME_DIR`, `/tmp/spuk-<uid>/` is used after checking owner and permissions. Stale sockets are removed when listing. Sockets are named after the session number; the name lives in the daemon.
+
+## Protocol
+
+Binary messages: type, length, payload.
+
+| Message | Direction | Purpose |
+|---|---|---|
+| `Input` | client → daemon | keyboard input |
+| `Output` | daemon → client | terminal output |
+| `Resize` | client → daemon | new window size |
+| `Detach` / `Detached` | both | detach, confirmation |
+| `Kill` | client → daemon | end the session |
+| `Rename` | client → daemon | rename the session |
+| `Redraw` / `Screen` | both | request and deliver the visible screen |
+| `Switch` | call → daemon → client | switch to another session |
+| `Query` / `Status` | both | query the state |
+| `Attach` / `Attached` / `Busy` | both | take over the session, accepted or refused |
+| `Exit` | daemon → client | exit code of the shell |
+
+## Crates
+
+- `portable-pty`: PTY (and ConPTY later)
+- `rustix`, `signal-hook`: Unix specific parts
+- `crossterm`: raw mode and terminal size; spuk draws the overlay itself
+- `vt100`: terminal state, behind a trait of our own so that `libghostty-vt` remains an option
+- `unicode-width`: alignment of the overlay
+- an argument parser of our own because of screen switches such as `-ls`
+
+For Windows, `interprocess` is planned for named pipes, see [Windows](windows.md).
+
+## Modules
+
+Platform specifics are separated from the start. Outside `platform/` there is no `#[cfg(unix)]` or `#[cfg(windows)]` (the integration tests are Unix only).
+
+    src/
+      main.rs
+      cli.rs          argument parser
+      client.rs       input and output
+      keys.rs         keys
+      session.rs      querying sessions and giving them orders
+      picker.rs       selection menu on the command line
+      daemon.rs       session handling
+      protocol.rs     messages
+      terminal.rs     terminal state (trait)
+      overlay.rs      overlay
+      theme.rs        colours
+      statusline.rs   status line (hidden)
+      title.rs        window title
+      platform/
+        mod.rs        common interface
+        unix.rs
+        windows.rs
+
+| Task in `platform` | Unix | Windows |
+|---|---|---|
+| start the daemon detached | `setsid` | `DETACHED_PROCESS` |
+| IPC addresses and session list | socket directory | pipe names |
+| access protection | directory permissions | ACL |
+| report size changes | `SIGWINCH` | console events |
+| default shell | `$SHELL` | `pwsh`, `powershell`, `cmd` |
+
+`windows.rs` is only a placeholder until milestone 7.
+
+## Overlay
+
+The picture of the session stays visible behind the menu; the daemon delivers it as `Screen` in reply to `Redraw`. If the session is on the normal screen, spuk draws picture and menu on the alternate one, and the terminal restores everything by itself afterwards. If it is in full screen mode, spuk draws over it and fetches the picture again afterwards. Output is held back in the meantime.

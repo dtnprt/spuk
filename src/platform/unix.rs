@@ -20,7 +20,7 @@ use crate::cli::DAEMON_FLAG;
 pub type Listener = UnixListener;
 pub type Stream = UnixStream;
 
-/// Verzeichnis der Sockets. Andere Benutzer dürfen keinen Zugriff haben.
+/// Directory of the sockets. Other users must not have access.
 fn socket_dir() -> Result<PathBuf> {
     let uid = rustix::process::getuid().as_raw();
     let dir = match std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
@@ -29,13 +29,13 @@ fn socket_dir() -> Result<PathBuf> {
     };
     match DirBuilder::new().mode(0o700).create(&dir) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
-            return Err(error).with_context(|| format!("{} nicht anlegbar", dir.display()));
+            return Err(error).with_context(|| format!("cannot create {}", dir.display()));
         }
         _ => {}
     }
     let info = fs::symlink_metadata(&dir)?;
     if !info.is_dir() || info.uid() != uid || info.mode() & 0o077 != 0 {
-        bail!("{} ist nicht privat (Eigentümer, Rechte)", dir.display());
+        bail!("{} is not private (owner, permissions)", dir.display());
     }
     Ok(dir)
 }
@@ -50,12 +50,12 @@ fn valid_name(name: &str) -> bool {
 
 fn socket_path(name: &str) -> Result<PathBuf> {
     if !valid_name(name) {
-        bail!("ungültiger Sessionname: {name}");
+        bail!("invalid session name: {name}");
     }
     Ok(socket_dir()?.join(name))
 }
 
-/// Verbindet sich mit einer Session. Verwaiste Sockets werden dabei entfernt.
+/// Connects to a session. Stale sockets are removed on the way.
 pub fn connect(name: &str) -> Result<Stream> {
     Ok(connect_path(&socket_path(name)?)?)
 }
@@ -72,9 +72,9 @@ pub fn disconnect(stream: &Stream) {
     let _ = stream.shutdown(Shutdown::Both);
 }
 
-/// Belegt den Socket, sofern kein laufender Prozess ihn hält.
+/// Claims the socket unless a running process holds it.
 fn try_listen(path: &Path) -> Result<Option<Listener>> {
-    // Entfernt den Socket, falls er verwaist ist.
+    // Removes the socket if it is stale.
     let _ = connect_path(path);
     match UnixListener::bind(path) {
         Ok(listener) => Ok(Some(listener)),
@@ -83,11 +83,11 @@ fn try_listen(path: &Path) -> Result<Option<Listener>> {
     }
 }
 
-/// Belegt die kleinste freie Nummer; der Socket heißt wie sie.
+/// Claims the smallest free number; the socket is named after it.
 pub fn claim() -> Result<Claim> {
     for number in 1..10_000u32 {
         let id = number.to_string();
-        // Eine Vorversion reservierte Nummern benannter Sessions so.
+        // A previous version reserved numbers of named sessions like this.
         if connect_path(&socket_dir()?.join(format!(".n{number}"))).is_ok() {
             continue;
         }
@@ -99,7 +99,7 @@ pub fn claim() -> Result<Claim> {
             });
         }
     }
-    bail!("keine freie Sessionnummer")
+    bail!("no free session number")
 }
 
 pub fn remove(name: &str) {
@@ -108,7 +108,7 @@ pub fn remove(name: &str) {
     }
 }
 
-/// Adressen aller vorhandenen Session-Sockets.
+/// Addresses of all existing session sockets.
 pub fn session_ids() -> Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in fs::read_dir(socket_dir()?)? {
@@ -122,7 +122,7 @@ pub fn session_ids() -> Result<Vec<String>> {
     Ok(names)
 }
 
-/// Startet spuk erneut als Daemon und wartet, bis die Session bereit ist.
+/// Starts spuk again as a daemon and waits until the session is ready.
 pub fn spawn_daemon(
     rows: u16,
     cols: u16,
@@ -137,7 +137,7 @@ pub fn spawn_daemon(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("Daemon lässt sich nicht starten")?;
+        .context("cannot start the daemon")?;
     let mut name = String::new();
     if let Some(stdout) = daemon.stdout.take() {
         BufReader::new(stdout).read_line(&mut name)?;
@@ -148,20 +148,20 @@ pub fn spawn_daemon(
             stderr.read_to_string(&mut message)?;
         }
         bail!(
-            "Session nicht gestartet: {}",
+            "session not started: {}",
             message.trim().trim_start_matches("spuk: ")
         );
     }
     Ok(name.trim_end().to_owned())
 }
 
-/// Eigene Prozess-Session: Das Schließen des Terminals trifft den Daemon nicht.
+/// A process session of its own: closing the terminal does not hit the daemon.
 pub fn detach_from_terminal() -> Result<()> {
-    rustix::process::setsid().context("setsid fehlgeschlagen")?;
+    rustix::process::setsid().context("setsid failed")?;
     Ok(())
 }
 
-/// Schickt `SIGHUP`, mit `force` `SIGKILL`.
+/// Sends `SIGHUP`, with `force` `SIGKILL`.
 pub fn end_process(pid: u32, force: bool) {
     let signal = if force { Signal::KILL } else { Signal::HUP };
     if let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
@@ -169,8 +169,8 @@ pub fn end_process(pid: u32, force: bool) {
     }
 }
 
-/// Kommandozeile des Prozesses im Vordergrund des PTY, mit gekürztem
-/// Programmpfad. Ohne `/proc` gibt es keine Antwort.
+/// Command line of the foreground process of the PTY, with a shortened program
+/// path. Without `/proc` there is no answer.
 pub fn foreground_command(master: &dyn MasterPty) -> Option<(u32, String)> {
     let pid = master.process_group_leader()?;
     let raw = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
@@ -186,8 +186,8 @@ pub fn foreground_command(master: &dyn MasterPty) -> Option<(u32, String)> {
     ))
 }
 
-/// Die Umgebung allein genügt nicht: Ein aus einer Session gestartetes
-/// Terminalfenster erbt sie, läuft aber nicht in der Session.
+/// The environment alone is not enough: a terminal window started from a
+/// session inherits it but does not run inside the session.
 pub fn nesting() -> Nesting {
     let var = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
     match (var("SPUK"), var("SPUK_NR"), var("SPUK_PID")) {
@@ -200,8 +200,8 @@ pub fn nesting() -> Nesting {
     }
 }
 
-/// Ist `ancestor` ein Vorfahre dieses Prozesses? Ohne `/proc` wird das
-/// angenommen.
+/// Is `ancestor` an ancestor of this process? Without `/proc` this is
+/// assumed.
 fn descends_from(ancestor: u32) -> bool {
     if fs::metadata("/proc/self/stat").is_err() {
         return true;
@@ -211,7 +211,7 @@ fn descends_from(ancestor: u32) -> bool {
         if pid == ancestor {
             return true;
         }
-        // Das Feld nach dem Zustand, hinter dem geklammerten Programmnamen.
+        // The field after the state, behind the program name in parentheses.
         let parent = fs::read_to_string(format!("/proc/{pid}/stat"))
             .ok()
             .and_then(|stat| {
@@ -246,12 +246,12 @@ fn watch(signals: &[i32], mut on_signal: impl FnMut() + Send + 'static) -> io::R
     Ok(())
 }
 
-/// Ruft `on_resize` bei jeder Größenänderung des Terminals auf.
+/// Calls `on_resize` whenever the terminal changes its size.
 pub fn watch_resize(on_resize: impl FnMut() + Send + 'static) -> io::Result<()> {
     watch(&[SIGWINCH], on_resize)
 }
 
-/// Ruft `on_terminate` auf, wenn der Prozess enden soll oder das Terminal wegfällt.
+/// Calls `on_terminate` when the process should end or the terminal is gone.
 pub fn watch_terminate(on_terminate: impl FnMut() + Send + 'static) -> io::Result<()> {
     watch(&[SIGTERM, SIGHUP], on_terminate)
 }

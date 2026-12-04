@@ -1,4 +1,4 @@
-//! Startet spuk in einem eigenen PTY und bedient es wie ein Benutzer.
+//! Starts spuk in a PTY of its own and operates it like a user.
 #![cfg(unix)]
 
 use std::io::{Read, Write};
@@ -19,7 +19,7 @@ fn size(rows: u16, cols: u16) -> PtySize {
     }
 }
 
-/// Eigenes Laufzeitverzeichnis, damit echte Sessions unberührt bleiben.
+/// A runtime directory of its own, so that real sessions stay untouched.
 struct Runtime(PathBuf);
 
 impl Runtime {
@@ -33,7 +33,7 @@ impl Runtime {
         Terminal::start(&self.0, args)
     }
 
-    /// Zeilen von `-ls`: Nummer, Name, PID, Zustand, Befehl.
+    /// Lines of `-ls`: number, name, PID, state, command.
     fn rows(&self) -> Vec<[String; 5]> {
         self.full_list()
             .lines()
@@ -49,7 +49,7 @@ impl Runtime {
             .collect()
     }
 
-    /// Nur Name und Zustand je Session.
+    /// Only name and state per session.
     fn list(&self) -> String {
         let full = self.full_list();
         if !full.trim_start().starts_with("NR") {
@@ -75,7 +75,7 @@ impl Runtime {
     fn wait_for_list(&self, expected: &str) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while self.list() != expected {
-            assert!(Instant::now() < deadline, "-ls zeigt {:?}", self.list());
+            assert!(Instant::now() < deadline, "-ls shows {:?}", self.list());
             thread::sleep(Duration::from_millis(50));
         }
     }
@@ -104,7 +104,7 @@ impl Terminal {
         command.env("SHELL", "/bin/sh");
         command.env("PS1", "$ ");
         command.env("KONSOLE_VERSION", "260803");
-        // Die Tests dürfen auch in einer spuk-Session laufen.
+        // The tests may run inside a spuk session themselves.
         for name in ["SPUK", "SPUK_NR", "SPUK_PID"] {
             command.env_remove(name);
         }
@@ -136,7 +136,7 @@ impl Terminal {
         self.writer.write_all(text.as_bytes()).unwrap();
     }
 
-    /// Wartet auf `text` und verbraucht die Ausgabe bis dahin.
+    /// Waits for `text` and consumes the output up to it.
     fn expect(&mut self, text: &str) {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -147,7 +147,7 @@ impl Terminal {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.output.recv_timeout(left) {
                 Ok(bytes) => self.seen.push_str(&String::from_utf8_lossy(&bytes)),
-                Err(_) => panic!("{text:?} nicht gefunden in {:?}", self.seen),
+                Err(_) => panic!("{text:?} not found in {:?}", self.seen),
             }
         }
     }
@@ -158,7 +158,7 @@ impl Terminal {
 }
 
 #[test]
-fn durchreichen_groesse_und_exit_code() {
+fn passthrough_size_and_exit_code() {
     let runtime = Runtime::new("a");
     let mut terminal = runtime.spuk(&[]);
     terminal.expect("\x1b]30;%w\x07\x1b]0;SPUK 1\x07");
@@ -170,67 +170,67 @@ fn durchreichen_groesse_und_exit_code() {
     terminal.send("stty size\r");
     terminal.expect("40 120");
 
-    terminal.send("printf '\\033]0;hallo\\007'\r");
-    terminal.expect("\x1b]0;SPUK 1: hallo\x07");
+    terminal.send("printf '\\033]0;hello\\007'\r");
+    terminal.expect("\x1b]0;SPUK 1: hello\x07");
 
     terminal.send("exit 7\r");
     terminal.expect("\x1b]30;%d : %n\x07");
     assert_eq!(terminal.exit_code(), 7);
-    runtime.wait_for_list("Keine Sessions.\n");
+    runtime.wait_for_list("No sessions.\n");
 }
 
 #[test]
-fn session_ueberlebt_das_terminal() {
+fn session_survives_the_terminal() {
     let runtime = Runtime::new("b");
     let mut first = runtime.spuk(&[]);
     first.expect("$ ");
-    first.send("X=42; (sleep 1; echo spaet$X) &\r");
+    first.send("X=42; (sleep 1; echo late$X) &\r");
     first.expect("$ ");
-    runtime.wait_for_list("1\tverbunden\n");
+    runtime.wait_for_list("1\tattached\n");
 
     let mut intruder = runtime.spuk(&["-r", "1"]);
-    intruder.expect("bereits verbunden");
+    intruder.expect("already attached");
     assert_eq!(intruder.exit_code(), 1);
 
-    // Wie beim Schließen des Fensters.
+    // Like closing the window.
     first.child.kill().unwrap();
     first.child.wait().unwrap();
-    runtime.wait_for_list("1\tgetrennt\n");
+    runtime.wait_for_list("1\tdetached\n");
 
     let mut second = runtime.spuk(&[]);
     second.expect("SPUK 2");
     second.child.kill().unwrap();
-    runtime.wait_for_list("1\tgetrennt\n2\tgetrennt\n");
+    runtime.wait_for_list("1\tdetached\n2\tdetached\n");
     let mut ambiguous = runtime.spuk(&["-r"]);
-    ambiguous.expect("Welche Session?");
+    ambiguous.expect("Which session?");
     ambiguous.send("\x1b");
     assert_eq!(ambiguous.exit_code(), 1);
 
     thread::sleep(Duration::from_millis(1200));
     let mut again = runtime.spuk(&["-r", "1"]);
-    // Ausgabe aus der getrennten Zeit ist im wiederhergestellten Bild.
-    again.expect("spaet42");
-    again.send("echo wert=$X; stty size\r");
-    again.expect("wert=42\r\n30 100");
+    // Output from the detached time is part of the restored picture.
+    again.expect("late42");
+    again.send("echo value=$X; stty size\r");
+    again.expect("value=42\r\n30 100");
     again.send("exit\r");
     assert_eq!(again.exit_code(), 0);
-    runtime.wait_for_list("2\tgetrennt\n");
+    runtime.wait_for_list("2\tdetached\n");
 
     let mut last = runtime.spuk(&["-r"]);
     last.expect("SPUK 2");
     last.send("exit\r");
     assert_eq!(last.exit_code(), 0);
-    runtime.wait_for_list("Keine Sessions.\n");
+    runtime.wait_for_list("No sessions.\n");
 }
 
 #[test]
-fn tasten_und_schalter() {
+fn keys_and_switches() {
     let runtime = Runtime::new("c");
-    let mut first = runtime.spuk(&["-S", "bau"]);
-    first.expect("SPUK 1 bau");
+    let mut first = runtime.spuk(&["-S", "build"]);
+    first.expect("SPUK 1 build");
     first.expect("$ ");
 
-    // Ctrl+A a liefert der Shell ein echtes Ctrl+A.
+    // Ctrl+A a gives the shell a real Ctrl+A.
     first.send("head -c2 | od -An -tx1\r");
     thread::sleep(Duration::from_millis(300));
     first.send("\x01a");
@@ -238,134 +238,134 @@ fn tasten_und_schalter() {
     first.send("\r");
     first.expect("01 0a");
 
-    // Ctrl+A zeigt die Möglichkeiten, Esc führt zurück.
+    // Ctrl+A shows the options, Esc goes back.
     first.send("\x01");
     first.expect("\x1b[?1049h");
-    // Hinter dem Menü steht das Bild der Session.
+    // The picture of the session stays behind the menu.
     first.expect("od -An");
-    first.expect("trennen");
+    first.expect("detach");
     first.send("\x1b");
     first.expect("\x1b[?1049l");
 
     first.send("\x01d");
-    first.expect("von Session bau getrennt");
+    first.expect("detached from session build");
     assert_eq!(first.exit_code(), 0);
-    assert_eq!(runtime.list(), "bau\tgetrennt\n");
+    assert_eq!(runtime.list(), "build\tdetached\n");
 
-    // Anderswo verbunden: -d -r übernimmt. Der Bildschirm ist wieder da.
-    let mut second = runtime.spuk(&["-r", "bau"]);
-    second.expect("SPUK 1 bau");
+    // Attached elsewhere: -d -r takes over. The screen is back.
+    let mut second = runtime.spuk(&["-r", "build"]);
+    second.expect("SPUK 1 build");
     second.expect("01 0a");
-    let mut third = runtime.spuk(&["-d", "-r", "bau"]);
-    second.expect("von Session bau getrennt");
+    let mut third = runtime.spuk(&["-d", "-r", "build"]);
+    second.expect("detached from session build");
     assert_eq!(second.exit_code(), 0);
-    third.expect("SPUK 1 bau");
+    third.expect("SPUK 1 build");
 
-    // Von außen trennen.
-    let mut detacher = runtime.spuk(&["-d", "bau"]);
-    detacher.expect("Session bau getrennt.");
-    third.expect("von Session bau getrennt");
+    // Detach from outside.
+    let mut detacher = runtime.spuk(&["-d", "build"]);
+    detacher.expect("Session build detached.");
+    third.expect("detached from session build");
     assert_eq!(third.exit_code(), 0);
 
-    // Killen: erst verneinen, dann bestätigen.
+    // Kill: say no first, then confirm.
     let mut fourth = runtime.spuk(&["-r"]);
-    fourth.expect("SPUK 1 bau");
+    fourth.expect("SPUK 1 build");
     fourth.send("\x01k");
-    fourth.expect("killen?");
+    fourth.expect("Kill session");
     fourth.send("n");
     fourth.expect("\x1b[?1049l");
-    fourth.send("echo noch$((1+1))da\r");
-    fourth.expect("noch2da");
+    fourth.send("echo still$((1+1))here\r");
+    fourth.expect("still2here");
     fourth.send("\x01k");
-    fourth.expect("killen?");
+    fourth.expect("Kill session");
     fourth.send("y");
-    fourth.expect("Session bau beendet");
+    fourth.expect("session build ended");
     assert_eq!(fourth.exit_code(), 0);
-    runtime.wait_for_list("Keine Sessions.\n");
+    runtime.wait_for_list("No sessions.\n");
 }
 
 #[test]
-fn gleiche_namen_werden_zur_auswahl_gestellt() {
+fn equal_names_offer_a_choice() {
     let runtime = Runtime::new("g");
-    for marker in ["eins", "zwei"] {
-        let script = format!("echo ich-bin-{marker}; sleep 30");
+    for marker in ["one", "two"] {
+        let script = format!("echo i-am-{marker}; sleep 30");
         let mut terminal = runtime.spuk(&["-S", "vim", "sh", "-c", &script]);
-        terminal.expect(&format!("ich-bin-{marker}\r"));
+        terminal.expect(&format!("i-am-{marker}\r"));
         terminal.send("\x01d");
-        terminal.expect("getrennt");
+        terminal.expect("detached");
     }
-    assert_eq!(runtime.list(), "vim\tgetrennt\nvim\tgetrennt\n");
+    assert_eq!(runtime.list(), "vim\tdetached\nvim\tdetached\n");
 
     let mut second = runtime.spuk(&["-r", "vim"]);
-    second.expect("Welche Session?");
+    second.expect("Which session?");
     second.send("\x1b[B");
     second.send("\r");
-    second.expect("ich-bin-zwei");
+    second.expect("i-am-two");
 
-    // Nur noch eine ist getrennt: keine Rückfrage.
+    // Only one is still detached: no question.
     let mut first = runtime.spuk(&["-r", "vim"]);
-    first.expect("ich-bin-eins");
+    first.expect("i-am-one");
 
     let mut quit = runtime.spuk(&["-S", "vim", "-X", "quit"]);
-    quit.expect("Welche Session?");
+    quit.expect("Which session?");
     quit.send("\r");
-    quit.expect("Session vim beendet.");
-    first.expect("Session vim beendet");
+    quit.expect("Session vim terminated.");
+    first.expect("session vim ended");
     let mut last = runtime.spuk(&["-S", "2", "-X", "quit"]);
     assert_eq!(last.exit_code(), 0);
-    runtime.wait_for_list("Keine Sessions.\n");
+    runtime.wait_for_list("No sessions.\n");
 }
 
 #[test]
-fn overlay_wechselt_benennt_um_und_legt_an() {
+fn overlay_switches_renames_and_creates() {
     let runtime = Runtime::new("h");
-    let mut other = runtime.spuk(&["-S", "ziel"]);
+    let mut other = runtime.spuk(&["-S", "target"]);
     other.expect("$ ");
-    other.send("echo hier-ist-$((40+2))\r");
-    other.expect("hier-ist-42");
+    other.send("echo here-is-$((40+2))\r");
+    other.expect("here-is-42");
     other.send("\x01d");
-    other.expect("getrennt");
+    other.expect("detached");
 
     let mut terminal = runtime.spuk(&["-S", "start"]);
     terminal.expect("$ ");
-    // Eine Zeile nach oben liegt "ziel", Enter wechselt.
+    // One row up is "target", Enter switches.
     terminal.send("\x01");
-    terminal.expect("Trennen");
+    terminal.expect("Detach");
     terminal.send("\x1b[A");
-    // Der gewählte Knopf ist grün hinterlegt.
-    terminal.expect("48;2;166;226;46m Wechseln ");
+    // The selected button has a green background.
+    terminal.expect("48;2;166;226;46m Switch ");
     terminal.send("\r");
-    terminal.expect("SPUK 1 ziel");
-    terminal.expect("hier-ist-42");
-    runtime.wait_for_list("ziel\tverbunden\nstart\tgetrennt\n");
+    terminal.expect("SPUK 1 target");
+    terminal.expect("here-is-42");
+    runtime.wait_for_list("target\tattached\nstart\tdetached\n");
 
-    // Umbenennen der eigenen Session.
+    // Rename the own session.
     terminal.send("\x01");
-    terminal.expect("Trennen");
+    terminal.expect("Detach");
     terminal.send("\x1b[C\x1b[C\r");
-    terminal.expect("Neuer Name");
-    terminal.send("fertig\r");
-    terminal.expect("SPUK 1 fertig");
+    terminal.expect("New name");
+    terminal.send("done\r");
+    terminal.expect("SPUK 1 done");
     terminal.send("\x1b");
-    runtime.wait_for_list("fertig\tverbunden\nstart\tgetrennt\n");
+    runtime.wait_for_list("done\tattached\nstart\tdetached\n");
 
-    // Neue Session aus dem Menü.
+    // New session from the menu.
     terminal.send("\x01");
-    terminal.expect("Trennen");
+    terminal.expect("Detach");
     terminal.send("\x1b[B\x1b[B\r");
-    terminal.expect("Name der neuen Session");
-    terminal.send("frisch\r");
-    terminal.expect("SPUK 3 frisch");
+    terminal.expect("Name of the new session");
+    terminal.send("fresh\r");
+    terminal.expect("SPUK 3 fresh");
     terminal.expect("$ ");
-    runtime.wait_for_list("fertig\tgetrennt\nstart\tgetrennt\nfrisch\tverbunden\n");
+    runtime.wait_for_list("done\tdetached\nstart\tdetached\nfresh\tattached\n");
 
-    // Ctrl+A und eine Ziffer wechseln direkt, hin und zurück.
+    // Ctrl+A and a digit switch directly, back and forth.
     terminal.send("\x011");
-    terminal.expect("SPUK 1 fertig");
+    terminal.expect("SPUK 1 done");
     terminal.send("\x013");
-    terminal.expect("SPUK 3 frisch");
+    terminal.expect("SPUK 3 fresh");
     terminal.send("\x017");
-    terminal.expect("keine Session 7");
+    terminal.expect("no session 7");
     terminal.send("\x1b");
     terminal.expect("\x1b[?1049l");
 
@@ -373,57 +373,57 @@ fn overlay_wechselt_benennt_um_und_legt_an() {
         let mut quit = runtime.spuk(&["-S", number, "-X", "quit"]);
         assert_eq!(quit.exit_code(), 0);
     }
-    runtime.wait_for_list("Keine Sessions.\n");
+    runtime.wait_for_list("No sessions.\n");
 }
 
 #[test]
-fn quit_beendet_auch_sture_shells() {
+fn quit_ends_stubborn_shells_too() {
     let runtime = Runtime::new("d");
-    let mut terminal = runtime.spuk(&["-S", "stur"]);
+    let mut terminal = runtime.spuk(&["-S", "stubborn"]);
     terminal.expect("$ ");
-    terminal.send("trap '' HUP; echo bereit$((1+1))\r");
-    terminal.expect("bereit2");
+    terminal.send("trap '' HUP; echo ready$((1+1))\r");
+    terminal.expect("ready2");
 
-    let mut quit = runtime.spuk(&["-S", "stur", "-X", "quit"]);
-    quit.expect("Session stur beendet.");
+    let mut quit = runtime.spuk(&["-S", "stubborn", "-X", "quit"]);
+    quit.expect("Session stubborn terminated.");
     assert_eq!(quit.exit_code(), 0);
-    terminal.expect("Session stur beendet");
-    runtime.wait_for_list("Keine Sessions.\n");
+    terminal.expect("session stubborn ended");
+    runtime.wait_for_list("No sessions.\n");
 }
 
 #[test]
-fn vollbild_wird_beim_trennen_verlassen_und_wiederhergestellt() {
+fn full_screen_is_left_on_detach_and_restored() {
     let runtime = Runtime::new("e");
-    let mut first = runtime.spuk(&["-S", "voll"]);
+    let mut first = runtime.spuk(&["-S", "full"]);
     first.expect("$ ");
-    first.send("printf '\\033[?1049h\\033[?1000hMITTE'; sleep 30\r");
-    first.expect("\x1b[?1000hMITTE");
+    first.send("printf '\\033[?1049h\\033[?1000hMIDDLE'; sleep 30\r");
+    first.expect("\x1b[?1000hMIDDLE");
     first.send("\x01d");
     first.expect("\x1b[?1049l");
     first.expect("\x1b[?1000l");
-    first.expect("getrennt");
+    first.expect("detached");
     assert_eq!(first.exit_code(), 0);
 
-    let mut second = runtime.spuk(&["-r", "voll"]);
+    let mut second = runtime.spuk(&["-r", "full"]);
     second.expect("\x1b[?1049h");
-    second.expect("MITTE");
+    second.expect("MIDDLE");
     second.expect("\x1b[?1000h");
-    let mut quit = runtime.spuk(&["-S", "voll", "-X", "quit"]);
+    let mut quit = runtime.spuk(&["-S", "full", "-X", "quit"]);
     assert_eq!(quit.exit_code(), 0);
-    runtime.wait_for_list("Keine Sessions.\n");
+    runtime.wait_for_list("No sessions.\n");
 }
 
 #[test]
-fn befehl_in_neuer_session() {
+fn command_in_a_new_session() {
     let runtime = Runtime::new("f");
     let mut first = runtime.spuk(&["sh", "-c", "echo name=$SPUK arg=$0; sleep 30", "-x y"]);
     first.expect("SPUK 1 sh\x07");
     first.expect("name=sh arg=-x y");
     first.send("\x01d");
-    first.expect("getrennt");
+    first.expect("detached");
 
-    // Die Liste zeigt, was gerade läuft. Manche `sh` ersetzen sich dabei durch
-    // den letzten Befehl, daher zählt nur dieser.
+    // The list shows what is running. Some `sh` replace themselves with the last
+    // command, so only that one counts.
     let row = runtime.rows().remove(0);
     assert_eq!(row[..2], ["1", "sh"]);
     assert!(row[4].contains("sleep 30"), "{row:?}");
@@ -437,89 +437,89 @@ fn befehl_in_neuer_session() {
         assert!(Instant::now() < deadline, "{:?}", runtime.rows());
         thread::sleep(Duration::from_millis(50));
     }
-    // Die PID gehört zum angezeigten Befehl.
+    // The PID belongs to the command shown.
     let pid = runtime.rows()[1][2].clone();
     let cmdline = std::fs::read_to_string(format!("/proc/{pid}/cmdline")).unwrap();
     assert!(cmdline.starts_with("sleep"), "{cmdline:?}");
 
-    // Die Nummer taugt anstelle des Namens.
+    // The number can be used instead of the name.
     let mut detach = runtime.spuk(&["-d", "2"]);
-    detach.expect("Session z getrennt.");
-    shell.expect("getrennt");
+    detach.expect("Session z detached.");
+    shell.expect("detached");
     let mut quit = runtime.spuk(&["-S", "2", "-X", "quit"]);
-    quit.expect("Session z beendet.");
+    quit.expect("Session z terminated.");
     assert_eq!(quit.exit_code(), 0);
 
     let mut digits = runtime.spuk(&["-S", "7"]);
-    digits.expect("vorbehalten");
+    digits.expect("reserved");
     assert_eq!(digits.exit_code(), 1);
 
-    // Gleicher Befehl noch einmal: gleicher Name, andere Nummer.
+    // The same command again: same name, another number.
     let mut second = runtime.spuk(&["/bin/sh", "-c", "echo name=$SPUK; sleep 30"]);
     second.expect("name=sh\r");
     second.send("\x01d");
-    second.expect("getrennt");
+    second.expect("detached");
 
-    // Ein eigener Name hat Vorrang. Kurze Befehle zeigen noch ihre Ausgabe.
-    let mut third = runtime.spuk(&["-S", "kurz", "sh", "-c", "echo fertig; exit 3"]);
-    third.expect("fertig");
-    third.expect("Session kurz beendet");
+    // A name of one's own takes precedence. Short commands still show output.
+    let mut third = runtime.spuk(&["-S", "short", "sh", "-c", "echo finished; exit 3"]);
+    third.expect("finished");
+    third.expect("session short ended");
     assert_eq!(third.exit_code(), 3);
 
-    let mut missing = runtime.spuk(&["gibt-es-nicht"]);
-    missing.expect("Session nicht gestartet");
+    let mut missing = runtime.spuk(&["does-not-exist"]);
+    missing.expect("session not started");
     assert_eq!(missing.exit_code(), 1);
 
     for name in ["1", "2"] {
         let mut quit = runtime.spuk(&["-S", name, "-X", "quit"]);
         assert_eq!(quit.exit_code(), 0);
     }
-    runtime.wait_for_list("Keine Sessions.\n");
+    runtime.wait_for_list("No sessions.\n");
 }
 
 #[test]
-fn aus_einer_session_wird_gewechselt_statt_verschachtelt() {
+fn inside_a_session_we_switch_instead_of_nesting() {
     let runtime = Runtime::new("i");
     let spuk = env!("CARGO_BIN_EXE_spuk");
 
-    // Wie beim Anmelden per SSH: anlegen, weil es "default" noch nicht gibt.
+    // Like logging in via SSH: create it, because there is no "default" yet.
     let mut terminal = runtime.spuk(&["-d", "-R", "default"]);
     terminal.expect("SPUK 1 default");
     terminal.expect("$ ");
 
-    terminal.send(&format!("{spuk} -S zweite\r"));
-    terminal.expect("SPUK 2 zweite");
+    terminal.send(&format!("{spuk} -S second\r"));
+    terminal.expect("SPUK 2 second");
     terminal.expect("$ ");
-    runtime.wait_for_list("default\tgetrennt\nzweite\tverbunden\n");
+    runtime.wait_for_list("default\tdetached\nsecond\tattached\n");
 
-    terminal.send(&format!("{spuk} -R zweite\r"));
-    terminal.expect("bereits die Session zweite");
+    terminal.send(&format!("{spuk} -R second\r"));
+    terminal.expect("already is session second");
 
-    // Zurück per -r, wieder hin per -R.
+    // Back with -r, there again with -R.
     terminal.send(&format!("{spuk} -r default\r"));
     terminal.expect("SPUK 1 default");
-    runtime.wait_for_list("default\tverbunden\nzweite\tgetrennt\n");
-    terminal.send(&format!("{spuk} -R zweite\r"));
-    terminal.expect("SPUK 2 zweite");
+    runtime.wait_for_list("default\tattached\nsecond\tdetached\n");
+    terminal.send(&format!("{spuk} -R second\r"));
+    terminal.expect("SPUK 2 second");
 
-    // Endet eine Session, geht es zur vorherigen zurück.
+    // When a session ends, we return to the previous one.
     terminal.send("exit\r");
     terminal.expect("SPUK 1 default");
-    runtime.wait_for_list("default\tverbunden\n");
+    runtime.wait_for_list("default\tattached\n");
 
-    // Auch ein Befehl läuft daneben, nicht darin.
+    // A command runs alongside as well, not inside.
     terminal.send(&format!("{spuk} sh -c 'echo nr=$SPUK_NR; sleep 1'\r"));
     terminal.expect("SPUK 2 sh");
     terminal.expect("nr=2");
     terminal.expect("SPUK 1 default");
 
-    // Eine zweite Anmeldung übernimmt "default".
+    // A second login takes over "default".
     let mut again = runtime.spuk(&["-d", "-R", "default"]);
     again.expect("SPUK 1 default");
-    terminal.expect("von Session default getrennt");
+    terminal.expect("detached from session default");
     assert_eq!(terminal.exit_code(), 0);
 
     again.send("exit\r");
     assert_eq!(again.exit_code(), 0);
-    runtime.wait_for_list("Keine Sessions.\n");
+    runtime.wait_for_list("No sessions.\n");
 }

@@ -1,66 +1,61 @@
 # spuk
 
-Terminal-Sessions, die weiterleben: attach, detach, list und kill mit der Bedienung von GNU screen, dazu ein kleines Overlay. Neubau in Rust, inspiriert von [zmx](https://github.com/neurosnap/zmx).
+Terminal sessions that stay alive: attach, detach, list and kill with the handling of GNU screen, plus a small overlay. A new implementation in Rust, inspired by [zmx](https://github.com/neurosnap/zmx).
 
-**Status:** Meilenstein 5 ist fertig: Sessions mit allen Schaltern, Wiederherstellung beim Reattach und das Overlay hinter `Ctrl+A`.
-
-Das ist eine Vorabversion für Linux.
+This is a pre-release for Linux.
 
 ## Installation
 
-Das Archiv aus den [Releases](https://github.com/dtnprt/spuk/releases) enthält eine statisch gelinkte Binary für Linux (x86_64):
+The archive from the [releases](https://github.com/dtnprt/spuk/releases) contains a statically linked binary for Linux (x86_64):
 
 ```bash
 tar xzf spuk-*-x86_64-linux.tar.gz
 install -Dm755 spuk-*-x86_64-linux/spuk ~/.local/bin/spuk
 ```
 
-Oder selbst bauen:
+Or build it yourself:
 
 ```bash
 cargo install --git https://github.com/dtnprt/spuk
 ```
 
-## Befehle
+## Commands
 
-| Befehl | Wirkung |
+| Command | Effect |
 |---|---|
-| `spuk` | neue unbenannte Session |
-| `spuk -S name` | neue benannte Session |
-| `spuk befehl [argumente]` | neue Session mit diesem Befehl |
-| `spuk -ls` | Sessions auflisten |
-| `spuk -r [name oder nummer]` | wieder verbinden |
-| `spuk -d -r name` | anderswo trennen und hier verbinden |
-| `spuk -R name` | verbinden, sonst anlegen (`-d -R` übernimmt) |
-| `spuk -d name` | von außen trennen |
-| `spuk -S name -X quit` | Session beenden |
+| `spuk` | new unnamed session |
+| `spuk -S name` | new named session |
+| `spuk command [arguments]` | new session running this command |
+| `spuk -ls` | list sessions |
+| `spuk -r [name or number]` | reattach |
+| `spuk -d -r name` | detach elsewhere and attach here |
+| `spuk -R name` | attach, or create (`-d -R` takes over) |
+| `spuk -d name` | detach from outside |
+| `spuk -S name -X quit` | end a session |
+| `spuk --version` | print the version |
 
-## Tasten in der Session
+## Keys inside a session
 
-`Ctrl+A` öffnet das Menü, das sich mit Pfeiltasten, `Enter` und `Esc` bedienen lässt.
+`Ctrl+A` opens the menu, which works with the arrow keys, `Enter` and `Esc`.
 
-| Taste nach `Ctrl+A` | Wirkung |
+| Key after `Ctrl+A` | Effect |
 |---|---|
-| `d` | trennen |
-| `k` | Session killen (mit Rückfrage) |
-| `a` | `Ctrl+A` an die Shell senden |
-| `1` bis `9`, `0` | zur Session 1 bis 9 oder 10 wechseln |
+| `d` | detach |
+| `k` | kill the session (asks first) |
+| `a` | send `Ctrl+A` to the shell |
+| `1` to `9`, `0` | switch to session 1 to 9 or 10 |
 
-Mehr dazu, etwa zum Autostart beim Anmelden per SSH, steht in der [Bedienung](docs/bedienung.md#beim-anmelden-per-ssh).
+For more, for example starting spuk automatically when logging in via SSH, see [Usage](docs/usage.md#when-logging-in-via-ssh).
 
-Entwickeln und testen mit `cargo run` und `cargo test`.
+Develop and test with `cargo run` and `cargo test`.
 
-## Dokumentation
+## Documentation
 
-- [Bedienung](docs/bedienung.md)
-- [Architektur](docs/architektur.md)
+- [Usage](docs/usage.md)
+- [Architecture](docs/architecture.md)
 - [Roadmap](docs/roadmap.md)
 - [Windows](docs/windows.md)
 
-## Nicht-Ziele
-
-Keine Fenster oder Splits. In der ersten Version auch keine gleichzeitigen Clients, kein Scrollback-Export und keine Befehle ohne Attach.
-
-## Lizenz
+## License
 
 [MIT](LICENSE)

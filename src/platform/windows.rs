@@ -1,4 +1,4 @@
-//! Platzhalter bis Meilenstein 7.
+//! Placeholder until milestone 7.
 
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
@@ -9,7 +9,7 @@ use portable_pty::MasterPty;
 
 use super::{Claim, Nesting};
 
-const UNSUPPORTED: &str = "Windows wird noch nicht unterstützt";
+const UNSUPPORTED: &str = "Windows is not supported yet";
 
 fn unsupported() -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, UNSUPPORTED)
