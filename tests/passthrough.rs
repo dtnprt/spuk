@@ -2,6 +2,7 @@
 #![cfg(unix)]
 
 use std::io::{Read, Write};
+use std::num::NonZeroU16;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -9,6 +10,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+
+fn nonzero(value: u16) -> NonZeroU16 {
+    NonZeroU16::new(value).unwrap()
+}
 
 fn size(rows: u16, cols: u16) -> PtySize {
     PtySize {
@@ -93,6 +98,8 @@ struct Terminal {
     writer: Box<dyn Write + Send>,
     output: Receiver<Vec<u8>>,
     seen: String,
+    /// What a real terminal would show.
+    screen: vt100::Parser,
 }
 
 impl Terminal {
@@ -103,6 +110,9 @@ impl Terminal {
         command.env("XDG_RUNTIME_DIR", runtime);
         command.env("SHELL", "/bin/sh");
         command.env("PS1", "$ ");
+        command.env("TERM", "xterm-256color");
+        // Programs under test must not touch the real configuration.
+        command.env("XDG_CONFIG_HOME", runtime);
         command.env("KONSOLE_VERSION", "260803");
         // The tests may run inside a spuk session themselves.
         for name in ["SPUK", "SPUK_NR", "SPUK_PID"] {
@@ -129,6 +139,7 @@ impl Terminal {
             writer,
             output,
             seen: String::new(),
+            screen: vt100::Parser::new(nonzero(30), nonzero(100), 0),
         }
     }
 
@@ -146,10 +157,34 @@ impl Terminal {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             match self.output.recv_timeout(left) {
-                Ok(bytes) => self.seen.push_str(&String::from_utf8_lossy(&bytes)),
+                Ok(bytes) => self.receive(&bytes),
                 Err(_) => panic!("{text:?} not found in {:?}", self.seen),
             }
         }
+    }
+
+    fn receive(&mut self, bytes: &[u8]) {
+        self.screen.process(bytes);
+        self.seen.push_str(&String::from_utf8_lossy(bytes));
+    }
+
+    /// Waits until the visible screen satisfies `ready`.
+    fn wait_screen(&mut self, what: &str, ready: impl Fn(&vt100::Screen) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready(self.screen.screen()) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.output.recv_timeout(left) {
+                Ok(bytes) => self.receive(&bytes),
+                Err(_) => panic!("{what}: screen is\n{}", self.screen.screen().contents()),
+            }
+        }
+    }
+
+    fn resize(&mut self, rows: u16, cols: u16) {
+        self.screen
+            .screen_mut()
+            .set_size(nonzero(rows), nonzero(cols));
+        self.master.resize(size(rows, cols)).unwrap();
     }
 
     fn exit_code(&mut self) -> u32 {
@@ -522,4 +557,127 @@ fn inside_a_session_we_switch_instead_of_nesting() {
     again.send("exit\r");
     assert_eq!(again.exit_code(), 0);
     runtime.wait_for_list("No sessions.\n");
+}
+
+fn installed(program: &str) -> bool {
+    let found = std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()));
+    if !found {
+        eprintln!("{program} is not installed, test skipped");
+    }
+    found
+}
+
+#[test]
+fn vim_survives_menu_detach_and_resize() {
+    if !installed("vim") {
+        return;
+    }
+    let runtime = Runtime::new("j");
+    let file = runtime.0.join("text");
+    std::fs::write(&file, "first line\nsecond line äöü 漢字\n").unwrap();
+    let path = file.to_str().unwrap();
+
+    let mut first = runtime.spuk(&["-S", "ed", "vim", "--clean", "-n", path]);
+    first.wait_screen("vim starts", |s| {
+        s.alternate_screen() && s.contents().contains("second line äöü 漢字")
+    });
+    first.send("Goinserted\x1b");
+    first.wait_screen("text is inserted", |s| {
+        s.contents().contains("inserted") && !s.contents().contains("INSERT")
+    });
+    // The ruler shows the cursor position once vim is done.
+    first.wait_screen("cursor settles", |s| s.cursor_position() == (2, 7));
+    let before = first.screen.screen().contents();
+
+    // The menu is drawn over vim, closing it restores the picture.
+    first.send("\x01");
+    first.wait_screen("menu opens", |s| s.contents().contains("SPUK"));
+    first.send("\x1b");
+    first.wait_screen("menu closes", |s| {
+        s.contents() == before && s.cursor_position() == (2, 7)
+    });
+
+    first.send("\x01d");
+    first.wait_screen("detached", |s| {
+        !s.alternate_screen() && s.contents().contains("detached from session ed")
+    });
+    assert_eq!(first.exit_code(), 0);
+
+    let mut second = runtime.spuk(&["-r", "ed"]);
+    second.wait_screen("picture returns", |s| {
+        s.alternate_screen() && s.contents() == before && s.cursor_position() == (2, 7)
+    });
+
+    // vim learns about the new size and puts its messages into the last row.
+    second.resize(20, 60);
+    second.wait_screen("vim repaints", |s| {
+        s.rows(0, 60).last().is_some_and(|row| row.contains("3,8"))
+    });
+    second.send(":echo &lines &columns\r");
+    second.wait_screen("resized", |s| {
+        s.rows(0, 60)
+            .last()
+            .is_some_and(|row| row.starts_with("20 60"))
+    });
+
+    second.send(":wq\r");
+    second.wait_screen("vim ends", |s| {
+        !s.alternate_screen() && s.contents().contains("session ed ended")
+    });
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .ends_with("inserted\n")
+    );
+    runtime.wait_for_list("No sessions.\n");
+}
+
+#[test]
+fn htop_survives_menu_and_detach() {
+    if !installed("htop") {
+        return;
+    }
+    let runtime = Runtime::new("k");
+    // The function key bar fills the last row.
+    let running = |s: &vt100::Screen| {
+        s.alternate_screen()
+            && s.contents().contains("PID")
+            && s.rows(0, 100)
+                .last()
+                .is_some_and(|row| row.contains("Quit"))
+    };
+
+    let mut first = runtime.spuk(&["-S", "top", "htop"]);
+    first.wait_screen("htop starts", running);
+    first.send("\x01");
+    first.wait_screen("menu opens", |s| s.contents().contains("1-9,0 switch"));
+    first.send("\x1b");
+    first.wait_screen("menu closes", |s| {
+        running(s) && !s.contents().contains("1-9,0 switch")
+    });
+
+    first.send("\x01d");
+    first.wait_screen("detached", |s| {
+        !s.alternate_screen() && s.contents().contains("detached from session top")
+    });
+    assert_eq!(
+        first.screen.screen().mouse_protocol_mode(),
+        vt100::MouseProtocolMode::None
+    );
+
+    let mut second = runtime.spuk(&["-r", "top"]);
+    second.wait_screen("htop returns", running);
+    assert!(!second.screen.screen().contents().contains("1-9,0 switch"));
+    second.send("q");
+    second.wait_screen("htop ends", |s| {
+        !s.alternate_screen() && s.contents().contains("session top ended")
+    });
+    runtime.wait_for_list("No sessions.\n");
+}
+
+#[test]
+fn pkgbuild_has_the_current_version() {
+    let line = concat!("_version=", env!("CARGO_PKG_VERSION"), "\n");
+    assert!(include_str!("../packaging/arch/PKGBUILD").contains(line));
 }

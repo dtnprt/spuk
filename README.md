@@ -13,6 +13,20 @@ tar xzf spuk-*-x86_64-linux.tar.gz
 install -Dm755 spuk-*-x86_64-linux/spuk ~/.local/bin/spuk
 ```
 
+On Arch Linux and Manjaro, [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) builds a package:
+
+```bash
+git clone https://github.com/dtnprt/spuk
+cd spuk/packaging/arch && makepkg -si
+```
+
+For Debian and Ubuntu, build a `.deb` in the checkout (needs `rustup target add x86_64-unknown-linux-musl`):
+
+```bash
+packaging/deb/build.sh
+sudo apt install ./target/deb/spuk_*_amd64.deb
+```
+
 Or build it yourself:
 
 ```bash
