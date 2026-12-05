@@ -41,7 +41,7 @@ fn leaves(bytes: &[u8], prefix: Prefix, after_prefix: &mut bool) -> bool {
 pub fn watch(wanted: Option<String>, prefix: Prefix) -> Result<u8> {
     client::require_terminal()?;
     let target = match &wanted {
-        Some(wanted) => client::select(wanted)?,
+        Some(wanted) => client::select_abbreviated(wanted)?,
         None => client::choose(session::all()?)?,
     };
     let Some(target) = target else {

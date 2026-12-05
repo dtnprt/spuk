@@ -17,20 +17,15 @@ use crate::platform::{self, Nesting, Stream};
 use crate::protocol::Message;
 use crate::scrollback;
 use crate::session::{self, Info};
-use crate::statusline::{StatusLine, child_rows};
 use crate::terminal::Modes;
 use crate::title::Title;
 
 /// How long the beginning of an escape sequence waits for its rest.
 const SEQUENCE_WAIT: Duration = Duration::from_millis(100);
 
-/// The status line is hidden for now: it scrolls away with the scrollback.
-const STATUS_LINE: bool = false;
-
-/// The size the shell sees: without the status line, if there is one.
+/// The size the shell sees, rows first.
 fn child_size() -> io::Result<(u16, u16)> {
     let (cols, rows) = terminal::size()?;
-    let rows = if STATUS_LINE { child_rows(rows) } else { rows };
     Ok((rows, cols))
 }
 
@@ -102,6 +97,37 @@ fn matching(wanted: &str) -> Result<Vec<Info>> {
     Ok(sessions)
 }
 
+/// Like `matching`, but the beginning of a name will do if it fits only one
+/// name. Orders for scripts insist on the whole name.
+fn abbreviated(wanted: &str) -> Result<Vec<Info>> {
+    fitting(wanted, session::all()?)
+}
+
+fn fitting(wanted: &str, mut sessions: Vec<Info>) -> Result<Vec<Info>> {
+    if let Ok(number) = wanted.parse::<u32>() {
+        sessions.retain(|s| s.number == Some(number));
+    } else if sessions.iter().any(|s| s.name == wanted) {
+        sessions.retain(|s| s.name == wanted);
+    } else {
+        sessions.retain(|s| !wanted.is_empty() && s.name.starts_with(wanted));
+        let mut names: Vec<&str> = sessions.iter().map(|s| s.name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        if names.len() > 1 {
+            bail!("several sessions start with {wanted}: {}", names.join(", "));
+        }
+    }
+    if sessions.is_empty() {
+        bail!("no session {wanted}");
+    }
+    Ok(sessions)
+}
+
+/// The session a person means; the name may be abbreviated.
+pub fn select_abbreviated(wanted: &str) -> Result<Option<Info>> {
+    choose(abbreviated(wanted)?)
+}
+
 /// Is there any session `wanted` may refer to?
 pub fn exists(wanted: &str) -> bool {
     matching(wanted).is_ok()
@@ -141,7 +167,7 @@ pub fn resume(wanted: Option<String>, take_over: bool, prefix: Prefix) -> Result
     require_terminal()?;
     let current = surrounding()?;
     let mut candidates = match &wanted {
-        Some(wanted) => matching(wanted)?,
+        Some(wanted) => abbreviated(wanted)?,
         None => session::all()?,
     };
     let own = candidates.iter().find(|s| Some(&s.id) == current.as_ref());
@@ -192,8 +218,12 @@ pub fn resume_or_new(name: &str, take_over: bool, prefix: Prefix) -> Result<u8> 
     resume_one(candidates, take_over, prefix)
 }
 
-pub fn detach(wanted: &str) -> Result<u8> {
-    let mut candidates = matching(wanted)?;
+pub fn detach(wanted: &str, abbreviate: bool) -> Result<u8> {
+    let mut candidates = if abbreviate {
+        abbreviated(wanted)?
+    } else {
+        matching(wanted)?
+    };
     candidates.retain(|s| s.attached);
     if candidates.is_empty() {
         bail!("session {wanted} is not attached");
@@ -348,7 +378,6 @@ struct Client {
     menu: Option<Menu>,
     title: Title,
     modes: Modes,
-    status: Option<StatusLine>,
     konsole: bool,
     /// The session was killed from here.
     killed: bool,
@@ -367,15 +396,7 @@ impl Client {
     /// Title and state for a freshly attached session.
     fn enter(&mut self) -> io::Result<()> {
         self.modes = Modes::new();
-        self.show_title()?;
-        if STATUS_LINE {
-            let (cols, rows) = terminal::size()?;
-            let label = format!(" spuk | {}", self.link.info.name);
-            let mut status = StatusLine::new(rows, cols, label);
-            show(&status.start())?;
-            self.status = Some(status);
-        }
-        Ok(())
+        self.show_title()
     }
 
     /// Number and name of the session go into the window title.
@@ -385,9 +406,6 @@ impl Client {
     }
 
     fn leave(&mut self) -> io::Result<()> {
-        if let Some(mut status) = self.status.take() {
-            show(&status.finish())?;
-        }
         show(&self.modes.reset())
     }
 
@@ -397,17 +415,12 @@ impl Client {
             return Ok(());
         }
         self.modes.process(bytes);
-        let mut bytes = self.title.output(bytes);
-        if let Some(status) = &mut self.status {
-            bytes = status.output(&bytes);
-        }
-        show(&bytes)
+        show(&self.title.output(bytes))
     }
 
     fn open_menu(&mut self) -> Result<()> {
         let over_fullscreen = self.modes.fullscreen();
         let mut overlay = Overlay::new(session::all()?, &self.link.info.id);
-        overlay.prefix = self.prefix;
         if self.link.info.outdated {
             overlay.message = "This session runs an older version.".to_owned();
         }
@@ -710,10 +723,6 @@ impl Client {
                 Event::Input(bytes) => self.input(&bytes)?,
                 Event::Resize => {
                     let (rows, cols) = child_size()?;
-                    if let Some(status) = &mut self.status {
-                        let (cols, rows) = terminal::size()?;
-                        show(&status.resize(rows, cols))?;
-                    }
                     self.link.send(Message::Resize { rows, cols });
                     if self.menu.is_some() && !self.link.info.outdated {
                         self.link.send(Message::Redraw);
@@ -778,7 +787,6 @@ fn attach(id: &str, fresh: bool, prefix: Prefix) -> Result<u8> {
         menu: None,
         title: Title::default(),
         modes: Modes::new(),
-        status: None,
         konsole: std::env::var_os("KONSOLE_VERSION").is_some(),
         killed: false,
         visited: Vec::new(),
@@ -808,5 +816,46 @@ fn attach(id: &str, fresh: bool, prefix: Prefix) -> Result<u8> {
             Ok(if client.killed { 0 } else { code })
         }
         End::Lost => bail!("lost the connection to the session"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_may_be_abbreviated() {
+        let sessions = || {
+            ["claude", "clang", "dev", "develop"]
+                .iter()
+                .enumerate()
+                .map(|(i, name)| Info {
+                    id: i.to_string(),
+                    number: Some(i as u32 + 1),
+                    name: (*name).to_owned(),
+                    pid: 0,
+                    attached: false,
+                    command: String::new(),
+                    outdated: false,
+                    details: None,
+                })
+                .collect()
+        };
+        let names = |wanted: &str| -> Vec<String> {
+            fitting(wanted, sessions())
+                .map(|found| found.into_iter().map(|s| s.name).collect())
+                .unwrap_or_else(|error| vec![error.to_string()])
+        };
+        assert_eq!(names("clau"), ["claude"]);
+        // The whole name counts before a beginning.
+        assert_eq!(names("dev"), ["dev"]);
+        assert_eq!(names("deve"), ["develop"]);
+        assert_eq!(
+            names("cla"),
+            ["several sessions start with cla: clang, claude"]
+        );
+        assert_eq!(names("2"), ["clang"]);
+        assert_eq!(names("x"), ["no session x"]);
+        assert_eq!(names(""), ["no session "]);
     }
 }

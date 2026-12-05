@@ -95,7 +95,7 @@ fn wait(target: &Info, until: &Until, timeout: Option<u64>) -> Result<u8> {
 pub fn run(wanted: &str, order: Order) -> Result<u8> {
     match order {
         Order::Quit => return client::quit(wanted),
-        Order::Detach => return client::detach(wanted),
+        Order::Detach => return client::detach(wanted, false),
         _ => {}
     }
     // A mistake in the text shows before anything is chosen.

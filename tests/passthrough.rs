@@ -863,7 +863,7 @@ fn ctrl_space_opens_the_menu_unless_set_otherwise() {
     terminal.expect("go2");
     terminal.send("\x01");
     terminal.send("\0");
-    terminal.expect("a\x1b[0;48;2;39;40;34m\x1b[38;2;117;113;94m Ctrl+Space");
+    terminal.expect(" SPUK ");
     terminal.send("a");
     terminal.expect("01 00");
     for prefix in ["\x1b[32;5u", "\x1b[27;5;32~"] {
@@ -1140,4 +1140,25 @@ fn the_menu_saves_the_scrollback() {
     terminal.send("\x15spuk-keep.txt\r");
     terminal.expect("cannot write");
     assert_eq!(runtime.call(&["-S", "keep", "-X", "quit"]).0, 0);
+}
+
+#[test]
+fn names_are_abbreviated_and_exit_leads_back() {
+    let runtime = Runtime::new("z");
+    let mut terminal = runtime.spuk(&["-S", "notebook"]);
+    terminal.expect("$ ");
+    terminal.send("\x01n");
+    terminal.expect("SPUK 2");
+    terminal.expect("$ ");
+    // The end of a session switched to leads back.
+    terminal.send("exit\r");
+    terminal.expect("SPUK 1 notebook");
+    assert_eq!(runtime.call(&["-d", "note"]).0, 0);
+    terminal.expect("detached from session notebook");
+    // Orders insist on the whole name.
+    assert_eq!(runtime.call(&["-S", "note", "-X", "quit"]).0, 1);
+    let mut again = runtime.spuk(&["-r", "note"]);
+    again.expect("SPUK 1 notebook");
+    again.send("exit\r");
+    again.expect("session notebook ended");
 }

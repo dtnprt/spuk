@@ -3,7 +3,7 @@
 
 use unicode_width::UnicodeWidthChar;
 
-use crate::keys::{Key, Prefix, next_key};
+use crate::keys::{Key, next_key};
 use crate::scrollback;
 use crate::session::{Info, shorten};
 use crate::theme::*;
@@ -73,8 +73,6 @@ pub struct Overlay {
     action: usize,
     view: View,
     pub message: String,
-    /// The key the menu was opened with.
-    pub prefix: Prefix,
 }
 
 impl Overlay {
@@ -87,7 +85,6 @@ impl Overlay {
             action: 0,
             view: View::List,
             message: String::new(),
-            prefix: Prefix::default(),
         }
     }
 
@@ -451,37 +448,23 @@ impl Overlay {
                 .collect()
         };
         match self.view {
-            View::List => {
-                // These keys mean the own session, whatever is selected above;
-                // it is marked the same way as in the list.
-                let own = self.sessions.iter().find(|s| s.id == self.current);
-                let name = own.map_or_else(String::new, |s| clip(&s.name, 20));
-                let mut own = vec![
-                    (TEXT, " ".to_owned()),
-                    (BUTTON, format!(" current: {name} ")),
-                ];
-                own.extend(keys(&[
+            // Only what is needed all the time; the rest is in `--help`.
+            View::List => vec![
+                keys(&[
+                    ("↑↓", "session"),
+                    ("←→", "action"),
+                    ("Enter", "OK"),
+                    ("Esc/q", "back"),
+                ]),
+                keys(&[
                     ("d", "detach"),
                     ("k", "kill"),
                     ("s", "save"),
-                    ("a", &self.prefix.name()),
-                ]));
-                vec![
-                    keys(&[
-                        ("↑↓", "session"),
-                        ("←→", "action"),
-                        ("Enter", "OK"),
-                        ("Esc/q", "back"),
-                    ]),
-                    keys(&[
-                        ("1-9,0", "switch"),
-                        ("n", "new"),
-                        ("/", "filter"),
-                        (&format!("{} again", self.prefix.name()), "previous"),
-                    ]),
-                    own,
-                ]
-            }
+                    ("n", "new"),
+                    ("/", "filter"),
+                    ("1-9,0", "switch"),
+                ]),
+            ],
             View::Confirm { .. } => vec![
                 keys(&[("←→", "choose"), ("Enter", "OK"), ("Esc", "back")]),
                 keys(&[("y", "yes"), ("n", "no"), ("q", "close")]),
@@ -610,7 +593,7 @@ impl Overlay {
 /// In front of a session that rang while nobody was attached; two columns.
 fn bell(session: &Info) -> String {
     if session.news() == Some("bell") {
-        "🔔".to_owned()
+        " !".to_owned()
     } else {
         "  ".to_owned()
     }
@@ -1002,14 +985,19 @@ mod tests {
     }
 
     #[test]
-    fn the_own_session_stands_out_and_owns_its_keys() {
+    fn the_own_session_stands_out_and_is_chosen_first() {
         let mut menu = overlay();
         menu.input(DOWN);
         let screen = menu.render(20, 76);
         let badge = |text: &str| format!("{}{text}", paint(BACKGROUND, BUTTON));
-        // In the list, although another row is selected, and before its keys.
+        // In the list, although another row is selected.
         assert!(screen.contains(&badge(" current ")), "{screen:?}");
-        assert!(screen.contains(&badge(" current: a ")), "{screen:?}");
+        assert!(!screen.contains("current:"), "{screen:?}");
+        // A bell elsewhere does not move the choice.
+        let mut sessions = vec![info("1", "a"), info("2", "b")];
+        sessions[1].details.as_mut().unwrap().bell = true;
+        let mut rang = Overlay::new(sessions, "1");
+        assert_eq!(rang.input(b"\r"), Some(Outcome::Close));
         assert_eq!(menu.input(b"d"), Some(Outcome::Detach));
         assert_eq!(menu.input(b"q"), Some(Outcome::Close));
         assert_eq!(menu.input(b"k"), None);
@@ -1063,7 +1051,7 @@ mod tests {
         menu.input(DOWN);
         let screen = menu.render(20, 76);
         assert!(
-            screen.contains("🔔") && screen.contains("old"),
+            screen.contains(" !") && screen.contains("old"),
             "{screen:?}"
         );
         assert!(screen.contains("/srv/b · started 1m ago"), "{screen:?}");
@@ -1075,7 +1063,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bell_keeps_the_columns_aligned() {
+    fn the_mark_of_a_bell_leaves_the_columns_aligned() {
         let mut sessions = vec![info("1", "a"), info("2", "b")];
         sessions[1].details.as_mut().unwrap().bell = true;
         let screen = Overlay::new(sessions, "1").render(20, 60);
@@ -1090,16 +1078,16 @@ mod tests {
             let row = rows.iter().find(|row| row.contains(word)).unwrap();
             width(&row[..row.rfind("sh").unwrap()])
         };
-        assert_eq!(column("current"), column("🔔"));
-        assert!(rows.iter().any(|row| row.contains("🔔  2  b")), "{rows:#?}");
+        assert_eq!(column("current"), column("!"));
+        assert!(rows.iter().any(|row| row.contains("!  2  b")), "{rows:#?}");
         // The headings stand above their columns.
         let at = |word: &str, row_with: &str| {
             let row = rows.iter().find(|row| row.contains(row_with)).unwrap();
             width(&row[..row.find(word).unwrap()])
         };
-        assert_eq!(at("NAME", "NAME"), at("b ", "🔔"));
-        assert_eq!(at("STATE", "NAME"), at("detached", "🔔"));
-        assert_eq!(at("COMMAND", "NAME"), at("sh", "🔔"));
+        assert_eq!(at("NAME", "NAME"), at("b ", "!"));
+        assert_eq!(at("STATE", "NAME"), at("detached", "!"));
+        assert_eq!(at("COMMAND", "NAME"), at("sh", "!"));
     }
 
     #[test]
@@ -1129,7 +1117,7 @@ mod tests {
             .map(|row| width(row.trim_end()))
             .filter(|end| *end > 0)
             .collect();
-        assert_eq!(ends.len(), 12);
+        assert_eq!(ends.len(), 11);
         assert!(ends.iter().all(|end| *end == ends[0]), "{ends:?}");
     }
 

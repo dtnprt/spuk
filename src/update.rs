@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 
 use crate::help::WEBSITE;
+use crate::session::{self, Info};
 
 /// Installations somebody else looks after are left alone.
 fn foreign(program: &Path) -> Option<&'static str> {
@@ -54,13 +55,63 @@ pub fn run() -> Result<u8> {
     if !status.success() {
         bail!("the update failed");
     }
-    println!("Running sessions keep their version until they are restarted.");
+    match (installed(&program), session::all()) {
+        (Some(version), Ok(sessions)) => {
+            if let Some(old) = older(&sessions, &version) {
+                println!("Still running an older version: {old}");
+                println!("They get {version} when they are restarted.");
+            }
+        }
+        _ => println!("Running sessions keep their version until they are restarted."),
+    }
     Ok(0)
+}
+
+/// The version of the program that lies there now.
+fn installed(program: &Path) -> Option<String> {
+    let output = Command::new(program).arg("-v").output().ok()?;
+    let text = String::from_utf8(output.stdout).ok()?;
+    Some(text.lines().next()?.strip_prefix("spuk ")?.to_owned())
+}
+
+/// The sessions that do not run `version`, with their numbers.
+fn older(sessions: &[Info], version: &str) -> Option<String> {
+    let old: Vec<String> = sessions
+        .iter()
+        .filter(|s| s.details.as_ref().is_none_or(|d| d.version != version))
+        .map(|s| format!("{} ({})", s.name, s.number_text()))
+        .collect();
+    Some(old.join(", ")).filter(|old| !old.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::Details;
+
+    #[test]
+    fn sessions_of_other_versions_are_named() {
+        let session = |number, name: &str, version: Option<&str>| Info {
+            id: name.to_owned(),
+            number: Some(number),
+            name: name.to_owned(),
+            pid: 0,
+            attached: false,
+            command: String::new(),
+            outdated: false,
+            details: version.map(|version| Details {
+                version: version.to_owned(),
+                ..Details::default()
+            }),
+        };
+        let sessions = [
+            session(1, "a", Some("2")),
+            session(2, "b", Some("1")),
+            session(3, "c", None),
+        ];
+        assert_eq!(older(&sessions, "2").as_deref(), Some("b (2), c (3)"));
+        assert_eq!(older(&sessions[..1], "2"), None);
+    }
 
     #[test]
     fn only_own_installations_are_updated() {

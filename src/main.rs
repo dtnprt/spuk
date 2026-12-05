@@ -15,7 +15,6 @@ mod protocol;
 mod remote;
 mod scrollback;
 mod session;
-mod statusline;
 mod terminal;
 mod theme;
 mod title;
@@ -80,7 +79,7 @@ fn main() -> ExitCode {
         cli::Command::ResumeOrNew { name, detach } => {
             prefix().and_then(|prefix| client::resume_or_new(&name, detach, prefix))
         }
-        cli::Command::Detach(name) => client::detach(&name),
+        cli::Command::Detach(name) => client::detach(&name, true),
         cli::Command::Control { name, order } => remote::run(&name, order),
         cli::Command::Watch(name) => prefix().and_then(|prefix| watch::watch(name, prefix)),
         cli::Command::Update => update::run(),

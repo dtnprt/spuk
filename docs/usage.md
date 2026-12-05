@@ -19,8 +19,10 @@
 | `spuk -v`, `spuk --version` | show the logo and the version; redirected, just the text |
 | `spuk -ls --json` | the list for programs |
 | `spuk --watch [name]` | look on without taking over; `q` or `Ctrl+C` stops |
-| `spuk --update` | install the newest release in the place of this one |
+| `spuk --update` | install the newest release in the place of this one, and name the sessions still running an older version |
 | `spuk --completion shell` | completion for `bash`, `zsh`, `fish` or `powershell` |
+
+With `-r`, `-d` and `--watch` the beginning of a name is enough if it fits only one name: `spuk -r cla` means `claude`. A whole name counts first. `-R`, which may create a session, and the orders of `-X` need the whole name.
 
 ## List
 
@@ -42,22 +44,21 @@ The session ends with the command. The command is started directly, not through 
 
 `Ctrl+Space` opens the overlay. It shows the sessions and everything you can do, and works entirely with the arrow keys. The session stays visible behind it, but stands still until the menu is closed.
 
-    ╭ SPUK ───────────────────────────────────────────────╮
-    │   NR  NAME  STATE      COMMAND                      │
-    │    1  1     detached   zsh                          │
-    │ ▸  2  vim    current   vim /tmp/foo                 │
-    │    +  new session                                   │
-    │   ~/notes · started 5m ago                          │
-    │  Back    Detach    Rename    Kill                   │
-    ├─────────────────────────────────────────────────────┤
-    │ ↑↓ session   ←→ action   Enter OK   Esc/q back      │
-    │ 1-9,0 switch   n new   / filter                     │
-    │  current: vim  d detach   k kill   a Ctrl+Space     │
-    ╰─────────────────────────────────────────────────────╯
+    ╭ SPUK ──────────────────────────────────────────────────────────╮
+    │     NR  NAME   STATE      COMMAND                              │
+    │      1  1      detached   zsh                                  │
+    │ ▸    2  vim     current   vim /tmp/foo                         │
+    │      +  new session                                            │
+    │   ~/notes · started 5m ago                                     │
+    │  Back    Detach    Rename    Save    Kill                      │
+    ├────────────────────────────────────────────────────────────────┤
+    │ ↑↓ session   ←→ action   Enter OK   Esc/q back                 │
+    │ d detach   k kill   s save   n new   / filter   1-9,0 switch   │
+    ╰────────────────────────────────────────────────────────────────╯
 
-The session the menu was opened in carries a green `current` label. The keys in the last line, which starts with the same label, always mean that session, whatever is selected in the list.
+The menu opens with the session it was opened in selected, which carries a green `current` label. The keys `d`, `k` and `s` always mean that session, whatever is selected in the list.
 
-Detached sessions in which something happened since the last visit are marked: a `🔔` in front of those that rang, `output *` for new output; `old` marks sessions still running an older version of spuk. Below the list stand directory and age of the selected session.
+Detached sessions in which something happened since the last visit are marked: a `!` in front of those that rang, `output *` for new output; `old` marks sessions still running an older version of spuk. Below the list stand directory and age of the selected session.
 
 The overlay and the selection menu use the Monokai colour scheme, so the terminal needs to support 24 bit colours.
 
@@ -189,7 +190,3 @@ Not restored are, among other things, images, hyperlinks, special underline styl
 The window title shows number and name of the session, such as `SPUK 2 build`, or just `SPUK 3` for unnamed ones. When the shell or a program changes the title, the label goes in front: `SPUK 2 build: vim foo`.
 
 In Konsole spuk also switches the tab to show the window title. On exit it sets the default format `%d : %n`; a tab format of your own only applies again in a new tab.
-
-## Status line (hidden)
-
-The code is in `src/statusline.rs` and switched off through `STATUS_LINE` in `src/client.rs`, because the line disappears when scrolling back with the mouse.

@@ -8,10 +8,6 @@
 - [x] 6. Polish: tests with `vim` and `htop`, PKGBUILD, `.deb` package for Debian/Ubuntu
 - [ ] 7. Windows support as described in [Windows](windows.md): implemented and tested automatically; the look in Windows Terminal is still to be checked
 
-## Later
-
-- [ ] Take up the status line again (code present, switched off)
-
 ## Done from the list of ideas
 
 - [x] Configurable prefix key, `Ctrl+Space` by default
@@ -24,10 +20,35 @@
 - [x] `-ls --json`
 - [x] Send input from outside, wait, read the screen, log the output
 - [x] Watch a session read-only
+- [x] Save the scrollback from the menu, 10000 lines by default
+- [x] Abbreviated names with `-r`, `-d` and `--watch`
+- [x] `--update` names the sessions running an older version
+- [x] A calmer menu with two lines of keys
 - [x] `spuk --update`
 
 ## Prepared, not tried out yet
 
 - [x] Releases built by GitHub Actions
 - [x] Binaries for Linux on ARM64: built and tested by the workflows, not tried by hand
-- [ ] macOS: experimental. Unit tests pass, 5 of 24 end-to-end tests fail (no `/proc`, other tools, resizing `vim`); never tried by hand
+- [ ] macOS: experimental, never tried by hand; see below
+
+## Open
+
+To be tried out:
+
+- [ ] Look in Windows Terminal: the box and colours (point 7 above)
+- [ ] `Ctrl+Space` in everyday use, also on Windows, where only a pseudo console has been tested; input methods or desktop shortcuts may catch it
+- [ ] A notification with a real `notify-send`
+- [ ] `-X stuff` into a real Claude Code
+- [ ] Saving the scrollback from the menu on Windows (only the keys are tested there)
+- [ ] Completion in zsh and fish in use
+- [ ] Linux on ARM64 by hand
+
+To be done:
+
+- [ ] macOS: 4 of 25 end-to-end tests failed in pre.22 (`command_in_a_new_session`: program shown with its path; `a_session_is_operated_from_outside`: no working directory without `/proc`; `ctrl_space_opens_the_menu_unless_set_otherwise` and `keys_and_switches`: expected `od` output not found, probably its format). `vim_survives_menu_detach_and_resize` failed in pre.20 and passed in pre.22
+- [ ] Working directory in the list on Windows
+- [ ] `CHANGELOG.md`; so far changes are only described in the release notes
+- [ ] Update the actions in the workflows (GitHub warns about Node.js 20 in `actions/checkout@v4`)
+- [ ] Packages: AUR, winget, Scoop
+- [ ] Release 0.1.0 without `pre`

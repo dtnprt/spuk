@@ -64,7 +64,6 @@ Platform specifics are separated from the start. Outside `platform/` there is no
       terminal.rs     terminal state (trait)
       overlay.rs      overlay
       theme.rs        colours
-      statusline.rs   status line (hidden)
       title.rs        window title
       platform/
         mod.rs        common interface
