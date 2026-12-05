@@ -1,6 +1,6 @@
 [package]
 name = "spuk"
-version = "0.1.0-pre.20"
+version = "0.1.0-pre.21"
 edition = "2024"
 license = "MIT"
 

@@ -459,7 +459,7 @@ impl Overlay {
             .fold("NAME".len(), usize::max)
             .min(20);
         let header = format!(
-            "   NR  {}  {:<9}  COMMAND",
+            "     NR  {}  {:<9}  COMMAND",
             column("NAME", name_width),
             "STATE"
         );
@@ -475,10 +475,9 @@ impl Overlay {
                     (ORANGE, "attached")
                 } else {
                     match s.news() {
-                        Some("bell") => (ORANGE, "🔔 bell"),
-                        Some(_) => (CYAN, "output *"),
-                        None if s.old_version() => (COMMENT, "old"),
-                        None => (COMMENT, "detached"),
+                        Some("output") => (CYAN, "output *"),
+                        _ if s.old_version() => (COMMENT, "old"),
+                        _ => (COMMENT, "detached"),
                     }
                 };
                 // Comment grey would hardly be readable on the highlighted row.
@@ -491,7 +490,8 @@ impl Overlay {
                 };
                 vec![
                     (PINK, marker(i == self.selected)),
-                    (PURPLE, format!("{:>4}  ", s.number_text())),
+                    (ORANGE, bell(s)),
+                    (PURPLE, format!("{:>3}  ", s.number_text())),
                     (
                         if own { CURRENT } else { STRONG },
                         format!("{}  ", column(&s.name, name_width)),
@@ -508,7 +508,7 @@ impl Overlay {
             shown.push(self.sessions.len());
             entries.push(vec![
                 (PINK, marker(self.selected == self.sessions.len())),
-                (GREEN, "   +  new session".to_owned()),
+                (GREEN, "    +  new session".to_owned()),
             ]);
         }
 
@@ -549,6 +549,15 @@ impl Overlay {
             .enumerate()
             .map(|(i, line)| format!("\x1b[{};{left}H{line}", top + i))
             .collect()
+    }
+}
+
+/// In front of a session that rang while nobody was attached; two columns.
+fn bell(session: &Info) -> String {
+    if session.news() == Some("bell") {
+        "🔔".to_owned()
+    } else {
+        "  ".to_owned()
     }
 }
 
@@ -724,7 +733,7 @@ pub fn listing(sessions: &[Info], current: Option<&str>, cols: u16) -> String {
     let mut lines: Vec<Vec<Part>> = vec![vec![(
         CYAN,
         format!(
-            "  NR  {}    PID  {:<9}   AGE  NEWS    COMMAND ",
+            "   NR  {}    PID  {:<9}   AGE  NEWS    COMMAND ",
             name("NAME"),
             "STATE"
         ),
@@ -742,7 +751,8 @@ pub fn listing(sessions: &[Info], current: Option<&str>, cols: u16) -> String {
             pid => pid.to_string(),
         };
         vec![
-            (PURPLE, format!("{:>4}  ", s.number_text())),
+            (ORANGE, bell(s)),
+            (PURPLE, format!("{:>3}  ", s.number_text())),
             (STRONG, name(&s.name)),
             (TEXT, format!("{pid:>7}  ")),
             (style, format!("{state:<9}  ")),
@@ -750,7 +760,17 @@ pub fn listing(sessions: &[Info], current: Option<&str>, cols: u16) -> String {
                 TEXT,
                 format!("{:>4}  ", s.age().unwrap_or_else(|| "-".to_owned())),
             ),
-            (ORANGE, format!("{:<6}  ", news_or_old(s))),
+            // The bell stands in front already.
+            (
+                ORANGE,
+                format!(
+                    "{:<6}  ",
+                    match news_or_old(s) {
+                        "bell" => "-",
+                        news => news,
+                    }
+                ),
+            ),
             (YELLOW, format!("{} ", shorten(&s.command))),
             (COMMENT, format!(" {} ", short_directory(s))),
         ]
@@ -920,7 +940,7 @@ mod tests {
         let sessions = (0..30).map(|i| info(&i.to_string(), "x")).collect();
         let screen = Overlay::new(sessions, "25").render(12, 40);
         assert!(screen.contains("▸"), "{screen:?}");
-        assert!(screen.contains("  25  "), "{screen:?}");
+        assert!(screen.contains(" 25  "), "{screen:?}");
         assert!(screen.contains("\x1b[12;"));
         assert!(!screen.contains("\x1b[13;"));
     }
@@ -973,7 +993,7 @@ mod tests {
         menu.input(DOWN);
         let screen = menu.render(20, 76);
         assert!(
-            screen.contains("🔔 bell") && screen.contains("old"),
+            screen.contains("🔔") && screen.contains("old"),
             "{screen:?}"
         );
         assert!(screen.contains("/srv/b · started 1m ago"), "{screen:?}");
@@ -1001,6 +1021,15 @@ mod tests {
             width(&row[..row.rfind("sh").unwrap()])
         };
         assert_eq!(column("current"), column("🔔"));
+        assert!(rows.iter().any(|row| row.contains("🔔  2  b")), "{rows:#?}");
+        // The headings stand above their columns.
+        let at = |word: &str, row_with: &str| {
+            let row = rows.iter().find(|row| row.contains(row_with)).unwrap();
+            width(&row[..row.find(word).unwrap()])
+        };
+        assert_eq!(at("NAME", "NAME"), at("b ", "🔔"));
+        assert_eq!(at("STATE", "NAME"), at("detached", "🔔"));
+        assert_eq!(at("COMMAND", "NAME"), at("sh", "🔔"));
     }
 
     #[test]

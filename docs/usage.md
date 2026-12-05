@@ -57,7 +57,7 @@ The session ends with the command. The command is started directly, not through 
 
 The session the menu was opened in carries a green `current` label. The keys in the last line, which starts with the same label, always mean that session, whatever is selected in the list.
 
-Detached sessions in which something happened since the last visit show `🔔 bell` or `output *`; `old` marks sessions still running an older version of spuk. Below the list stand directory and age of the selected session.
+Detached sessions in which something happened since the last visit are marked: a `🔔` in front of those that rang, `output *` for new output; `old` marks sessions still running an older version of spuk. Below the list stand directory and age of the selected session.
 
 The overlay and the selection menu use the Monokai colour scheme, so the terminal needs to support 24 bit colours.
 
