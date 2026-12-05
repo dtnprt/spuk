@@ -103,17 +103,24 @@ pub fn run(wanted: &str, order: Order) -> Result<u8> {
         Order::Stuff(text) => typed(text)?,
         _ => Vec::new(),
     };
-    // A short command may have ended before anybody waits for it.
-    if let Order::Wait {
-        until: Until::End, ..
-    } = order
-        && !client::exists(wanted)
-    {
-        eprintln!("spuk: no session {wanted}, nothing to wait for");
-        return Ok(0);
-    }
-    let Some(target) = client::select(wanted)? else {
-        return Ok(1);
+    let target = match client::select(wanted) {
+        Ok(Some(target)) => target,
+        Ok(None) => return Ok(1),
+        // A short command may have ended before anybody waits for it. Asking
+        // only after the failure leaves no gap in which it could end.
+        Err(_)
+            if matches!(
+                order,
+                Order::Wait {
+                    until: Until::End,
+                    ..
+                }
+            ) && !client::exists(wanted) =>
+        {
+            eprintln!("spuk: no session {wanted}, nothing to wait for");
+            return Ok(0);
+        }
+        Err(error) => return Err(error),
     };
     match order {
         Order::Quit | Order::Detach => {}

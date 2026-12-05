@@ -1119,3 +1119,25 @@ fn completion_scripts_are_valid() {
     );
     assert_eq!(runtime.call(&["--completion", "tcsh"]).0, 1);
 }
+
+#[test]
+fn the_menu_saves_the_scrollback() {
+    let runtime = Runtime::new("y");
+    let mut terminal = runtime.spuk(&["-S", "keep"]);
+    terminal.expect("$ ");
+    terminal.send("seq 3000; echo end$((1+1))\r");
+    terminal.expect("end2");
+    terminal.send("\x01s");
+    terminal.expect("~/spuk-keep.txt");
+    terminal.send("\r");
+    terminal.expect("Saved ");
+    let saved = std::fs::read_to_string(runtime.0.join("spuk-keep.txt")).unwrap();
+    // More than the 2000 lines of earlier versions.
+    assert!(saved.contains("\n1\n2\n") && saved.contains("\n3000\nend2\n"));
+    // Nothing is overwritten.
+    terminal.send("s");
+    terminal.expect("~/spuk-keep-2.txt");
+    terminal.send("\x15spuk-keep.txt\r");
+    terminal.expect("cannot write");
+    assert_eq!(runtime.call(&["-S", "keep", "-X", "quit"]).0, 0);
+}

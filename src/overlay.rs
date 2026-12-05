@@ -4,6 +4,7 @@
 use unicode_width::UnicodeWidthChar;
 
 use crate::keys::{Key, Prefix, next_key};
+use crate::scrollback;
 use crate::session::{Info, shorten};
 use crate::theme::*;
 
@@ -16,6 +17,8 @@ pub enum Outcome {
     Kill(String),
     Rename(String, String),
     New(Option<String>),
+    /// Write the scrollback of this session into the file.
+    Save(String, String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -24,6 +27,7 @@ enum Action {
     Switch,
     Detach,
     Rename,
+    Save,
     Kill,
 }
 
@@ -34,6 +38,7 @@ impl Action {
             Self::Switch => "Switch",
             Self::Detach => "Detach",
             Self::Rename => "Rename",
+            Self::Save => "Save",
             Self::Kill => "Kill",
         }
     }
@@ -48,6 +53,11 @@ enum View {
     },
     /// Only the sessions matching the text are offered.
     Filter(String),
+    /// Entering the file the scrollback goes into.
+    Save {
+        target: String,
+        file: String,
+    },
     /// Entering a name; `target` is missing for a new session.
     Name {
         target: Option<String>,
@@ -155,10 +165,14 @@ impl Overlay {
 
     fn actions(&self) -> &'static [Action] {
         match self.sessions.get(self.selected) {
-            Some(session) if session.id == self.current => {
-                &[Action::Back, Action::Detach, Action::Rename, Action::Kill]
-            }
-            Some(_) => &[Action::Switch, Action::Rename, Action::Kill],
+            Some(session) if session.id == self.current => &[
+                Action::Back,
+                Action::Detach,
+                Action::Rename,
+                Action::Save,
+                Action::Kill,
+            ],
+            Some(_) => &[Action::Switch, Action::Rename, Action::Save, Action::Kill],
             None => &[],
         }
     }
@@ -207,6 +221,18 @@ impl Overlay {
                 }
                 return shortcut.then_some(Outcome::Close);
             }
+            View::Save { target, file } => match key {
+                Key::Char(c) if file.len() + c.len_utf8() <= 240 => file.push(c),
+                Key::Backspace => {
+                    file.pop();
+                }
+                Key::Ctrl('u') => file.clear(),
+                Key::Escape => self.view = View::List,
+                Key::Enter if !file.is_empty() => {
+                    return Some(Outcome::Save(target.clone(), file.clone()));
+                }
+                _ => {}
+            },
             View::Name { target, text } => match key {
                 Key::Char(c) if text.len() + c.len_utf8() <= 64 => text.push(c),
                 Key::Backspace => {
@@ -250,6 +276,10 @@ impl Overlay {
             Key::Char('a') => return Some(Outcome::SendPrefix),
             // At once and unnamed; the entry in the list asks for a name.
             Key::Char('n' | 'N') | Key::Ctrl('n') => return Some(Outcome::New(None)),
+            Key::Char('s' | 'S') | Key::Ctrl('s') => {
+                self.selected = self.sessions.iter().position(|s| s.id == self.current)?;
+                self.ask_for_file();
+            }
             Key::Char('k') | Key::Ctrl('k') => {
                 // The key always means the own session.
                 self.selected = self.sessions.iter().position(|s| s.id == self.current)?;
@@ -299,6 +329,7 @@ impl Overlay {
                     text: String::new(),
                 };
             }
+            Action::Save => self.ask_for_file(),
             Action::Kill => {
                 self.view = View::Confirm {
                     yes: false,
@@ -307,6 +338,16 @@ impl Overlay {
             }
         }
         None
+    }
+
+    /// Asks where the scrollback of the selected session shall go.
+    fn ask_for_file(&mut self) {
+        if let Some(session) = self.sessions.get(self.selected) {
+            self.view = View::Save {
+                target: session.id.clone(),
+                file: scrollback::suggestion(&session.name),
+            };
+        }
     }
 
     /// What the list has no column for, about the selected session.
@@ -376,6 +417,15 @@ impl Overlay {
                     button("Yes", *yes, DANGER),
                 ]
             }
+            View::Save { file, .. } => {
+                // Of a long path the end is what is being typed.
+                let skip = file.chars().count().saturating_sub(60);
+                vec![
+                    (CYAN, " Save to: ".to_owned()),
+                    (YELLOW, file.chars().skip(skip).collect()),
+                    (BUTTON, " ".to_owned()),
+                ]
+            }
             View::Name { target, text } => {
                 let question = match target {
                     None => "Name of the new session",
@@ -413,6 +463,7 @@ impl Overlay {
                 own.extend(keys(&[
                     ("d", "detach"),
                     ("k", "kill"),
+                    ("s", "save"),
                     ("a", &self.prefix.name()),
                 ]));
                 vec![
@@ -438,6 +489,10 @@ impl Overlay {
             View::Filter(_) => vec![
                 keys(&[("↑↓", "session"), ("Enter", "switch"), ("Esc", "back")]),
                 Vec::new(),
+            ],
+            View::Save { .. } => vec![
+                keys(&[("Enter", "save"), ("Ctrl+U", "clear"), ("Esc", "back")]),
+                keys(&[("", "The scrollback and the screen, as text.")]),
             ],
             View::Name { target: None, .. } => vec![
                 keys(&[("Enter", "OK"), ("Esc", "back")]),
@@ -912,6 +967,7 @@ mod tests {
 
         menu.input(RIGHT);
         menu.input(RIGHT);
+        menu.input(RIGHT);
         assert_eq!(menu.input(b"\r"), None);
         menu.input(RIGHT);
         assert_eq!(menu.input(b"\r"), Some(Outcome::Kill("2".into())));
@@ -958,6 +1014,20 @@ mod tests {
         assert_eq!(menu.input(b"q"), Some(Outcome::Close));
         assert_eq!(menu.input(b"k"), None);
         assert_eq!(menu.input(b"q"), Some(Outcome::Close));
+    }
+
+    #[test]
+    fn the_scrollback_can_be_saved() {
+        let mut menu = overlay();
+        // The key means the own session, whatever is selected.
+        menu.input(DOWN);
+        assert_eq!(menu.input(b"s"), None);
+        assert!(menu.render(20, 76).contains("~/spuk-a"));
+        menu.input(b"\x15x.txt");
+        assert_eq!(
+            menu.input(b"\r"),
+            Some(Outcome::Save("1".into(), "x.txt".into()))
+        );
     }
 
     #[test]

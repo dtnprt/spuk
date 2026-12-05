@@ -13,6 +13,7 @@ mod picker;
 mod platform;
 mod protocol;
 mod remote;
+mod scrollback;
 mod session;
 mod statusline;
 mod terminal;

@@ -50,6 +50,7 @@ Platform specifics are separated from the start. Outside `platform/` there is no
       keyboard.rs     keyboard modes of a session
       config.rs       ~/.spuk.conf
       remote.rs       the orders of -X
+      scrollback.rs   saving it from the menu
       watch.rs        looking on
       update.rs       --update
       completion.rs   completion scripts

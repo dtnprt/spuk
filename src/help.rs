@@ -49,6 +49,7 @@ pub fn usage(prefix: Prefix) -> String {
         (" k", "kill the session"),
         (" n", "new session"),
         (" a", &send),
+        (" s", "save the scrollback into a file"),
         (" /", "filter the list"),
         (" 1-9, 0", "switch to session 1-9 or 10"),
     ];
@@ -61,7 +62,7 @@ pub fn usage(prefix: Prefix) -> String {
     text.push_str("\nSettings in ~/.spuk.conf:\n");
     for (setting, effect) in [
         ("prefix = ctrl+a", "the key instead of Ctrl+Space"),
-        ("scrollback = 10000", "lines a new session keeps"),
+        ("scrollback = 50000", "lines instead of 10000"),
         (
             "notify = command",
             "run when a detached session needs attention",

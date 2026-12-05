@@ -93,6 +93,12 @@ impl Terminal for Vt100 {
         let (rows, cols) = self.parser.screen().size();
         let mut lines = Vec::new();
         if scrollback {
+            // The history belongs to the normal screen; behind a full screen
+            // program it is only reachable by switching over for a moment.
+            let fullscreen = self.fullscreen();
+            if fullscreen {
+                self.parser.process(b"\x1b[?47l");
+            }
             self.parser.screen_mut().set_scrollback(usize::MAX);
             let mut left = self.parser.screen().scrollback();
             // A screen full at a time.
@@ -103,6 +109,18 @@ impl Terminal for Vt100 {
                 left -= count;
             }
             self.parser.screen_mut().set_scrollback(0);
+            if fullscreen {
+                lines.extend(
+                    self.parser
+                        .screen()
+                        .rows(0, cols.get())
+                        .take(rows.get().into()),
+                );
+                while lines.last().is_some_and(|line| line.trim_end().is_empty()) {
+                    lines.pop();
+                }
+                self.parser.process(b"\x1b[?47h");
+            }
         }
         lines.extend(
             self.parser
@@ -364,6 +382,16 @@ mod tests {
 
         terminal.process(b"\x1b[?1049l");
         assert_eq!(terminal.screen().contents().trim_end(), "$ vim");
+    }
+
+    #[test]
+    fn the_history_stays_reachable_behind_full_screen_programs() {
+        let mut terminal = Vt100::new(3, 20, 100);
+        terminal.process(b"one\r\ntwo\r\nthree\r\nfour\r\n\x1b[?1049h\x1b[Heditor");
+        assert_eq!(terminal.text(false), "editor\n");
+        assert_eq!(terminal.text(true), "one\ntwo\nthree\nfour\neditor\n");
+        assert!(terminal.fullscreen());
+        assert_eq!(terminal.text(false), "editor\n");
     }
 
     #[test]

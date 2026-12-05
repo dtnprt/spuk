@@ -87,6 +87,7 @@ cargo install --git https://github.com/dtnprt/spuk
 | `n` | open a new session |
 | `a` | send `Ctrl+Space` to the shell |
 | `1` to `9`, `0` | switch to session 1 to 9 or 10 |
+| `s` | save the scrollback into a file |
 | `/` | filter the list |
 | `Ctrl+Space` | switch to the previous session |
 

@@ -15,6 +15,7 @@ use crate::overlay::{Outcome, Overlay, listing, overview};
 use crate::picker::pick;
 use crate::platform::{self, Nesting, Stream};
 use crate::protocol::Message;
+use crate::scrollback;
 use crate::session::{self, Info};
 use crate::statusline::{StatusLine, child_rows};
 use crate::terminal::Modes;
@@ -560,7 +561,12 @@ impl Client {
 
     fn act(&mut self, outcome: Outcome) -> Result<()> {
         let current = self.link.info.id.clone();
+        // What the menu has to say if all went well.
+        let mut done = None;
         let result = match outcome {
+            Outcome::Save(id, file) => {
+                scrollback::save(&id, &file).map(|message| done = Some(message))
+            }
             Outcome::Close => return Ok(self.close_menu()?),
             Outcome::SendPrefix => {
                 self.close_menu()?;
@@ -593,6 +599,9 @@ impl Client {
         // If the menu stays open, it shows the new state and possible errors.
         if let Some(menu) = &mut self.menu {
             menu.overlay.refresh(session::all()?);
+            if let Some(message) = done {
+                menu.overlay.message = message;
+            }
             if let Err(error) = result {
                 menu.overlay.message = format!("{error:#}");
             }

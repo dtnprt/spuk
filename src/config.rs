@@ -29,7 +29,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             prefix: Prefix::default(),
-            scrollback: 2000,
+            scrollback: 10_000,
             notify: None,
             notify_after: 10,
         }

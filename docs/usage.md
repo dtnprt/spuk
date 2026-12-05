@@ -68,6 +68,7 @@ The overlay and the selection menu use the Monokai colour scheme, so the termina
 | `Enter` | run the action |
 | `Esc` | back |
 | `q` | close the overlay (except while entering a name) |
+| `s` | save scrollback and screen of the current session as a text file; the button `Save` does it for the selected one |
 | `/` | filter the list by number, name, command or directory; `Enter` switches |
 | `Ctrl+Space` again | switch to the session shown before |
 | `1` to `9`, `0` | switch to session 1 to 9 or 10, for example `Ctrl+Space`, `3` |
@@ -91,7 +92,7 @@ spuk reads `~/.spuk.conf`, on Windows `%USERPROFILE%\.spuk.conf`. The file is op
 | Setting | Values | Default |
 |---|---|---|
 | `prefix` | `ctrl+space`, `ctrl+a` to `ctrl+z` except `h`, `i`, `j` and `m`, `ctrl+\`, `ctrl+]` | `ctrl+space` |
-| `scrollback` | lines, up to 100000 | `2000` |
+| `scrollback` | lines, up to 100000 | `10000` |
 | `notify` | a command line, see [Notifications](#notifications) | none |
 | `notify_after` | seconds | `10` |
 
@@ -179,7 +180,7 @@ Names have at most 64 bytes, do not start with `-` and are not plain numbers. In
 
 When a session is created, the previous content of the terminal is pushed into the scrollback.
 
-On reattach the screen, cursor, colours, window title and up to 2000 lines of scrollback come back. The previous content of the terminal is pushed into the scrollback; if you reattach in the same window, the history appears there twice. On detach spuk leaves full screen mode and switches off mouse reporting and the like.
+On reattach the screen, cursor, colours, window title and up to 10000 lines of scrollback (setting `scrollback`) come back. The previous content of the terminal is pushed into the scrollback; if you reattach in the same window, the history appears there twice. On detach spuk leaves full screen mode and switches off mouse reporting and the like.
 
 Not restored are, among other things, images, hyperlinks, special underline styles, character set switching and extended keyboard protocols.
 
