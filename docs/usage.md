@@ -73,7 +73,7 @@ spuk detects this from the environment variables and from the call being a desce
 
 ## When logging in via SSH
 
-Append this to `~/.zshrc` (or `~/.bashrc`) on the remote machine:
+On Linux, append this to `~/.zshrc` (or `~/.bashrc`) on the remote machine:
 
 ```sh
 if [[ $- == *i* && -n $SSH_CONNECTION && -z $SPUK ]] && command -v spuk >/dev/null; then
@@ -82,6 +82,20 @@ fi
 ```
 
 Detaching then ends the SSH connection as well. If spuk fails, you stay in the normal shell. `-d` takes over `default` from another, for example broken, connection; with `spuk -R default` every further login gets a session of its own instead.
+
+On Windows, append this to your PowerShell profile on the remote machine (`notepad $PROFILE`):
+
+```powershell
+$cli = [Environment]::GetCommandLineArgs() | Select-Object -Skip 1
+if ($env:SSH_CONNECTION -and -not $env:SPUK -and -not [Console]::IsInputRedirected -and
+    -not ($cli -match '^[-/](c|com\w*|cwa|e|ec|enc\w*|f|fi\w*|noni\w*)$') -and
+    (Get-Command spuk -ErrorAction SilentlyContinue)) {
+    spuk -d -R default
+    if ($LASTEXITCODE -eq 0) { exit }
+}
+```
+
+OpenSSH on Windows starts `cmd` unless its [default shell](https://learn.microsoft.com/windows-server/administration/openssh/openssh-server-configuration) is set to PowerShell. If PowerShell refuses to load the profile, allow local scripts with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 ## Names and numbers
 
