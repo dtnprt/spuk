@@ -11,3 +11,35 @@
 ## Later
 
 - [ ] Take up the status line again (code present, switched off)
+
+## Ideas
+
+Not decided yet.
+
+Handling:
+
+- [ ] Configurable prefix key; `Ctrl+A` is "beginning of line" in the shell
+- [ ] `Ctrl+A Ctrl+A` jumps to the previous session
+- [ ] Rename from the command line, shell completion for session names
+- [ ] Filter the list in the menu by typing
+- [ ] Configurable length of the scrollback (2000 lines now)
+
+Overview:
+
+- [ ] Mark sessions with new output or a bell
+- [ ] Notify when something in a detached session has finished
+- [ ] Working directory and age in the list; mark sessions running an older version
+- [ ] `-ls` as JSON
+
+Scripting and sharing:
+
+- [ ] Send input to a session from outside (`-X stuff`, as in screen)
+- [ ] Write the output of a session into a log, or save its screen
+- [ ] Watch a session read-only from a second terminal
+
+Distribution:
+
+- [ ] `spuk --update`
+- [ ] Binaries for Linux on ARM64
+- [ ] Build releases with GitHub Actions, including the tests on Windows
+- [ ] macOS
