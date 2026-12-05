@@ -40,14 +40,17 @@ The session ends with the command. The command is started directly, not through 
     ╭ SPUK ───────────────────────────────────────────────╮
     │   NR  NAME  STATE      COMMAND                      │
     │    1  1     detached   zsh                          │
-    │ ▸  2  vim   current    vim /tmp/foo                 │
+    │ ▸  2  vim    current   vim /tmp/foo                 │
     │    +  new session                                   │
     │                                                     │
     │  Back    Detach    Rename    Kill                   │
     ├─────────────────────────────────────────────────────┤
-    │ ↑↓ session   ←→ action   Enter OK   Esc back        │
-    │ 1-9,0 switch   d detach   k kill   n new   a Ctrl+A │
+    │ ↑↓ session   ←→ action   Enter OK   Esc/q back      │
+    │ 1-9,0 switch   n new                                │
+    │  current: vim  d detach   k kill   a Ctrl+A         │
     ╰─────────────────────────────────────────────────────╯
+
+The session the menu was opened in carries a green `current` label. The keys in the last line, which starts with the same label, always mean that session, whatever is selected in the list.
 
 The overlay and the selection menu use the Monokai colour scheme, so the terminal needs to support 24 bit colours.
 
@@ -57,13 +60,14 @@ The overlay and the selection menu use the Monokai colour scheme, so the termina
 | `←` / `→` | choose an action |
 | `Enter` | run the action |
 | `Esc` | back |
+| `q` | close the overlay (except while entering a name) |
 | `1` to `9`, `0` | switch to session 1 to 9 or 10, for example `Ctrl+A`, `3` |
 | `d` or `Ctrl+D` | detach the current session |
 | `k` or `Ctrl+K` | kill the current session (asks first) |
 | `n` or `Ctrl+N` | open a new unnamed session and switch to it; the list entry *new session* asks for a name instead |
 | `a` | send `Ctrl+A` to the shell |
 
-So the familiar sequences such as `Ctrl+A`, `d` keep working. When asked about killing, *No* is preselected and `y` confirms directly. Closing the terminal window only detaches. Programs that switch on an extended keyboard protocol may encode `Ctrl+A` differently; the overlay does not open then.
+So the familiar sequences such as `Ctrl+A`, `d` keep working. When asked about killing, *No* is preselected and `y` confirms directly. Closing the terminal window only detaches. Programs may switch the terminal to the kitty keyboard protocol or to `modifyOtherKeys`; spuk understands the keys in these encodings too, takes the modes back on detach and switches them on again on reattach.
 
 ## From inside a session
 

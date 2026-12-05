@@ -127,6 +127,10 @@ impl Overlay {
                     Key::Char('y' | 'Y') => true,
                     Key::Enter => *yes,
                     Key::Char('n' | 'N') | Key::Escape => false,
+                    Key::Char('q' | 'Q') => {
+                        self.view = View::List;
+                        return Some(Outcome::Close);
+                    }
                     _ => return None,
                 };
                 let shortcut = *shortcut;
@@ -169,7 +173,7 @@ impl Overlay {
                 self.action = (self.action + 1).min(self.actions().len().saturating_sub(1));
             }
             Key::Enter => return self.activate(),
-            Key::Escape => return Some(Outcome::Close),
+            Key::Escape | Key::Char('q' | 'Q') => return Some(Outcome::Close),
             Key::Char(digit @ '0'..='9') => return self.jump(digit),
             Key::Char('d') | Key::Ctrl('d') => return Some(Outcome::Detach),
             Key::Char('a') => return Some(Outcome::SendPrefix),
@@ -282,33 +286,47 @@ impl Overlay {
         }
     }
 
-    /// Per line, pairs of key and effect.
-    fn hints(&self) -> [&'static [(&'static str, &'static str)]; 2] {
+    /// The lines of key and effect below the menu.
+    fn hints(&self) -> Vec<Vec<Part>> {
+        let keys = |pairs: &[(&str, &str)]| -> Vec<Part> {
+            pairs
+                .iter()
+                .flat_map(|(key, effect)| {
+                    [(CYAN, format!(" {key}")), (COMMENT, format!(" {effect}  "))]
+                })
+                .collect()
+        };
         match self.view {
-            View::List => [
-                &[
-                    ("↑↓", "session"),
-                    ("←→", "action"),
-                    ("Enter", "OK"),
-                    ("Esc", "back"),
-                ],
-                &[
-                    ("1-9,0", "switch"),
-                    ("d", "detach"),
-                    ("k", "kill"),
-                    ("n", "new"),
-                    ("a", "Ctrl+A"),
-                ],
+            View::List => {
+                // These keys mean the own session, whatever is selected above;
+                // it is marked the same way as in the list.
+                let own = self.sessions.iter().find(|s| s.id == self.current);
+                let name = own.map_or_else(String::new, |s| clip(&s.name, 20));
+                let mut own = vec![
+                    (TEXT, " ".to_owned()),
+                    (BUTTON, format!(" current: {name} ")),
+                ];
+                own.extend(keys(&[("d", "detach"), ("k", "kill"), ("a", "Ctrl+A")]));
+                vec![
+                    keys(&[
+                        ("↑↓", "session"),
+                        ("←→", "action"),
+                        ("Enter", "OK"),
+                        ("Esc/q", "back"),
+                    ]),
+                    keys(&[("1-9,0", "switch"), ("n", "new")]),
+                    own,
+                ]
+            }
+            View::Confirm { .. } => vec![
+                keys(&[("←→", "choose"), ("Enter", "OK"), ("Esc", "back")]),
+                keys(&[("y", "yes"), ("n", "no"), ("q", "close")]),
             ],
-            View::Confirm { .. } => [
-                &[("←→", "choose"), ("Enter", "OK"), ("Esc", "back")],
-                &[("y", "yes"), ("n", "no")],
+            View::Name { target: None, .. } => vec![
+                keys(&[("Enter", "OK"), ("Esc", "back")]),
+                keys(&[("", "The name may stay empty.")]),
             ],
-            View::Name { target: None, .. } => [
-                &[("Enter", "OK"), ("Esc", "back")],
-                &[("", "The name may stay empty.")],
-            ],
-            View::Name { .. } => [&[("Enter", "OK"), ("Esc", "back")], &[]],
+            View::Name { .. } => vec![keys(&[("Enter", "OK"), ("Esc", "back")]), Vec::new()],
         }
     }
 
@@ -333,8 +351,9 @@ impl Overlay {
             .iter()
             .enumerate()
             .map(|(i, s)| {
-                let (style, state) = if s.id == self.current {
-                    (GREEN, "current")
+                let own = s.id == self.current;
+                let (style, state) = if own {
+                    (BUTTON, " current ")
                 } else if s.attached {
                     (ORANGE, "attached")
                 } else {
@@ -351,8 +370,12 @@ impl Overlay {
                 vec![
                     (PINK, marker(i == self.selected)),
                     (PURPLE, format!("{:>4}  ", s.number_text())),
-                    (STRONG, format!("{}  ", column(&s.name, name_width))),
-                    (quiet(style), format!("{state:<9}  ")),
+                    (
+                        if own { CURRENT } else { STRONG },
+                        format!("{}  ", column(&s.name, name_width)),
+                    ),
+                    (quiet(style), format!("{state:<9}")),
+                    (TEXT, "  ".to_owned()),
                     (YELLOW, shorten(&s.command)),
                 ]
             })
@@ -362,7 +385,8 @@ impl Overlay {
             (GREEN, "   +  new session".to_owned()),
         ]);
 
-        let footer = if self.message.is_empty() { 8 } else { 9 };
+        let hints = self.hints();
+        let footer = 6 + hints.len() + usize::from(!self.message.is_empty());
         let room = rows.saturating_sub(footer).max(1);
         let first = (self.selected + 1).saturating_sub(room);
 
@@ -383,14 +407,8 @@ impl Overlay {
             lines.push(boxed(&[(ORANGE, message)], inner, BACKGROUND, BACKGROUND));
         }
         lines.push(border('├', "", '┤', inner, BACKGROUND));
-        for hint in self.hints() {
-            let parts: Vec<Part> = hint
-                .iter()
-                .flat_map(|(key, effect)| {
-                    [(CYAN, format!(" {key}")), (COMMENT, format!(" {effect}  "))]
-                })
-                .collect();
-            lines.push(boxed(&parts, inner, BACKGROUND, BACKGROUND));
+        for hint in hints {
+            lines.push(boxed(&hint, inner, BACKGROUND, BACKGROUND));
         }
         lines.push(border('╰', "", '╯', inner, BACKGROUND));
 
@@ -683,6 +701,21 @@ mod tests {
     }
 
     #[test]
+    fn the_own_session_stands_out_and_owns_its_keys() {
+        let mut menu = overlay();
+        menu.input(DOWN);
+        let screen = menu.render(20, 76);
+        let badge = |text: &str| format!("{}{text}", paint(BACKGROUND, BUTTON));
+        // In the list, although another row is selected, and before its keys.
+        assert!(screen.contains(&badge(" current ")), "{screen:?}");
+        assert!(screen.contains(&badge(" current: a ")), "{screen:?}");
+        assert_eq!(menu.input(b"d"), Some(Outcome::Detach));
+        assert_eq!(menu.input(b"q"), Some(Outcome::Close));
+        assert_eq!(menu.input(b"k"), None);
+        assert_eq!(menu.input(b"q"), Some(Outcome::Close));
+    }
+
+    #[test]
     fn digits_switch_sessions() {
         let sessions = vec![info("1", "a"), info("2", "b"), info("10", "j")];
         let mut menu = Overlay::new(sessions, "1");
@@ -709,7 +742,7 @@ mod tests {
             .map(|row| width(row.trim_end()))
             .filter(|end| *end > 0)
             .collect();
-        assert_eq!(ends.len(), 11);
+        assert_eq!(ends.len(), 12);
         assert!(ends.iter().all(|end| *end == ends[0]), "{ends:?}");
     }
 

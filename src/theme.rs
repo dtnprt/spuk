@@ -18,6 +18,9 @@ pub const ORANGE: &str = "38;2;253;151;31";
 pub const PURPLE: &str = "38;2;174;129;255";
 pub const CYAN: &str = "38;2;102;217;239";
 
+/// The name of the session the menu was opened in.
+pub const CURRENT: &str = "1;38;2;166;226;46";
+
 /// The selected button.
 pub const BUTTON: &str = "1;38;2;39;40;34;48;2;166;226;46";
 /// The selected button if it destroys something.

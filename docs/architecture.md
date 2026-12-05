@@ -46,7 +46,8 @@ Platform specifics are separated from the start. Outside `platform/` there is no
       main.rs
       cli.rs          argument parser
       client.rs       input and output
-      keys.rs         keys
+      keys.rs         keys, also in extended encodings
+      keyboard.rs     keyboard modes of a session
       help.rs         texts of --help and --version
       logo.rs         logo for --help and --version
       session.rs      querying sessions and giving them orders
@@ -74,3 +75,7 @@ Platform specifics are separated from the start. Outside `platform/` there is no
 ## Overlay
 
 The picture of the session stays visible behind the menu; the daemon delivers it as `Screen` in reply to `Redraw`. If the session is on the normal screen, spuk draws picture and menu on the alternate one, and the terminal restores everything by itself afterwards. If it is in full screen mode, spuk draws over it and fetches the picture again afterwards. Output is held back in the meantime.
+
+## Keyboard modes
+
+The screen library does not know the kitty keyboard protocol and `modifyOtherKeys`. `keyboard.rs` follows them in the output: the daemon to switch them on again with the snapshot, the client to take them back on detach and when switching. The client recognises `Ctrl+A` as the byte `0x01`, as `CSI 97;5u` and as `CSI 27;5;97~`, and `Ctrl+A`, `a` passes on exactly what had arrived. The beginning of a sequence waits up to 100 ms for its rest.

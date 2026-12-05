@@ -3,13 +3,14 @@
 
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Read, Write};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use crossterm::terminal;
 
-use crate::keys::{PREFIX, split_prefix};
+use crate::keys::{incomplete, split_prefix};
 use crate::overlay::{Outcome, Overlay, listing, table};
 use crate::picker::pick;
 use crate::platform::{self, Nesting, Stream};
@@ -18,6 +19,9 @@ use crate::session::{self, Info};
 use crate::statusline::{StatusLine, child_rows};
 use crate::terminal::Modes;
 use crate::title::Title;
+
+/// How long the beginning of an escape sequence waits for its rest.
+const SEQUENCE_WAIT: Duration = Duration::from_millis(100);
 
 /// The status line is hidden for now: it scrolls away with the scrollback.
 const STATUS_LINE: bool = false;
@@ -325,6 +329,11 @@ struct Client {
     killed: bool,
     /// Sessions shown before, the latest one last.
     visited: Vec<String>,
+    /// The last `Ctrl+A`, as the terminal encoded it.
+    prefix: Vec<u8>,
+    /// Input that may be the beginning of an encoded key, and until when to
+    /// wait for the rest.
+    pending: Option<(Vec<u8>, Instant)>,
 }
 
 impl Client {
@@ -442,7 +451,7 @@ impl Client {
             rows: smaller,
             cols,
         });
-        thread::sleep(std::time::Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(50));
         self.link.send(Message::Resize { rows, cols });
         Ok(())
     }
@@ -527,7 +536,7 @@ impl Client {
             Outcome::Close => return Ok(self.close_menu()?),
             Outcome::SendPrefix => {
                 self.close_menu()?;
-                self.link.send(Message::Input(vec![PREFIX]));
+                self.link.send(Message::Input(self.prefix.clone()));
                 return Ok(());
             }
             Outcome::Detach => {
@@ -565,17 +574,45 @@ impl Client {
         Ok(())
     }
 
-    fn input(&mut self, mut bytes: &[u8]) -> Result<()> {
+    /// Input from the terminal. Encoded keys may arrive in pieces.
+    fn input(&mut self, bytes: &[u8]) -> Result<()> {
+        let mut data = self.pending.take().map_or_else(Vec::new, |(data, _)| data);
+        data.extend_from_slice(bytes);
+        // A menu on the alternate screen of its own is outside the modes of the
+        // session.
+        let own_screen = self.menu.as_ref().is_some_and(|m| !m.over_fullscreen);
+        let escape_encoded = !own_screen && self.modes.escape_encoded();
+        let rest = data.split_off(data.len() - incomplete(&data, escape_encoded));
+        if !rest.is_empty() {
+            self.pending = Some((rest, Instant::now() + SEQUENCE_WAIT));
+        }
+        if data.is_empty() {
+            return Ok(());
+        }
+        self.keys(&data)
+    }
+
+    /// Nothing more has arrived: the input is what it is, such as `Esc`.
+    fn flush_input(&mut self) -> Result<()> {
+        match self.pending.take() {
+            Some((data, _)) => self.keys(&data),
+            None => Ok(()),
+        }
+    }
+
+    fn keys(&mut self, mut bytes: &[u8]) -> Result<()> {
         if self.menu.is_none() {
-            let (forward, rest) = split_prefix(bytes);
+            let split = split_prefix(bytes);
+            let forward = split.as_ref().map_or(bytes, |split| split.before);
             if !forward.is_empty() {
                 self.link.send(Message::Input(forward.to_vec()));
             }
-            let Some(rest) = rest else {
+            let Some(split) = split else {
                 return Ok(());
             };
+            self.prefix = split.prefix.to_vec();
             self.open_menu()?;
-            bytes = rest;
+            bytes = split.after;
         }
         let outcome = self
             .menu
@@ -589,7 +626,20 @@ impl Client {
 
     fn run(&mut self, events: &Receiver<Event>) -> Result<End> {
         loop {
-            match events.recv()? {
+            let event = match &self.pending {
+                None => events.recv()?,
+                Some((_, until)) => {
+                    match events.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                        Ok(event) => event,
+                        Err(RecvTimeoutError::Timeout) => {
+                            self.flush_input()?;
+                            continue;
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+            };
+            match event {
                 Event::Input(bytes) => self.input(&bytes)?,
                 Event::Resize => {
                     let (rows, cols) = child_size()?;
@@ -665,6 +715,8 @@ fn attach(id: &str, fresh: bool) -> Result<u8> {
         konsole: std::env::var_os("KONSOLE_VERSION").is_some(),
         killed: false,
         visited: Vec::new(),
+        prefix: Vec::new(),
+        pending: None,
     };
     show(&Title::start(client.konsole))?;
     client.enter()?;

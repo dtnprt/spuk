@@ -1,13 +1,187 @@
 //! Keys: finding `Ctrl+A` in the input and reading input for the overlay.
+//!
+//! Programs may switch the terminal to the kitty keyboard protocol or to
+//! `modifyOtherKeys` of xterm. Keys then arrive as escape sequences, which are
+//! understood here as well.
 
-pub const PREFIX: u8 = 0x01;
+const PREFIX: u8 = 0x01;
 
-/// Splits the input at the first `Ctrl+A`: what goes to the shell and, if the
-/// overlay is to open, what has been typed after it.
-pub fn split_prefix(bytes: &[u8]) -> (&[u8], Option<&[u8]>) {
-    match bytes.iter().position(|byte| *byte == PREFIX) {
-        Some(at) => (&bytes[..at], Some(&bytes[at + 1..])),
-        None => (bytes, None),
+/// Incomplete sequences longer than this are no keys.
+const MAX_SEQUENCE: usize = 40;
+
+const SHIFT: u32 = 1;
+const CTRL: u32 = 4;
+/// Caps Lock and Num Lock, which do not change what a key means here.
+const LOCKS: u32 = 64 | 128;
+/// The event type of a released key.
+const RELEASE: u32 = 3;
+
+/// A key reported as an escape sequence.
+struct Encoded {
+    code: u32,
+    shifted: Option<u32>,
+    /// The key at this place in the standard (US) layout.
+    base: Option<u32>,
+    /// Without the locks.
+    modifiers: u32,
+    released: bool,
+}
+
+/// The modifiers and whether the key was released: `modifiers[:event]`.
+fn modifiers(field: Option<&str>) -> Option<(u32, bool)> {
+    let mut parts = field.unwrap_or("").split(':');
+    let value = match parts.next()? {
+        "" => 1,
+        value => value.parse::<u32>().ok()?,
+    };
+    let event = parts.next().and_then(|event| event.parse::<u32>().ok());
+    Some((value.checked_sub(1)? & !LOCKS, event == Some(RELEASE)))
+}
+
+/// Reads `CSI code[:shifted[:base]] [; modifiers[:event] [; text]] u` and
+/// `CSI 27 ; modifiers ; code ~`; `parameters` is what stands between `CSI` and
+/// `last`.
+fn encoded(parameters: &[u8], last: u8) -> Option<Encoded> {
+    let mut fields = std::str::from_utf8(parameters).ok()?.split(';');
+    let first = fields.next()?;
+    match last {
+        b'u' => {
+            let mut codes = first.split(':');
+            let code = codes.next()?.parse().ok()?;
+            let shifted = codes.next().and_then(|c| c.parse().ok());
+            let base = codes.next().and_then(|c| c.parse().ok());
+            let (modifiers, released) = modifiers(fields.next())?;
+            Some(Encoded {
+                code,
+                shifted,
+                base,
+                modifiers,
+                released,
+            })
+        }
+        b'~' if first == "27" => {
+            let (modifiers, released) = modifiers(fields.next())?;
+            Some(Encoded {
+                code: fields.next()?.parse().ok()?,
+                shifted: None,
+                base: None,
+                modifiers,
+                released,
+            })
+        }
+        _ => None,
+    }
+}
+
+impl Encoded {
+    fn is_prefix(&self) -> bool {
+        let a = u32::from(b'a');
+        // With a non-Latin layout, `Ctrl` goes by the place of the key.
+        let is_a = self.code == a
+            || self.code == u32::from(b'A')
+            || (self.code > 127 && self.base == Some(a));
+        !self.released && self.modifiers == CTRL && is_a
+    }
+
+    fn key(&self) -> Option<Key> {
+        if self.released {
+            return None;
+        }
+        let code = match (self.code, self.base) {
+            (128.., Some(base)) if self.modifiers == CTRL => base,
+            _ => self.code,
+        };
+        if self.modifiers == CTRL {
+            let letter = char::from_u32(code)?.to_ascii_lowercase();
+            return letter.is_ascii_lowercase().then_some(Key::Ctrl(letter));
+        }
+        if self.modifiers & !SHIFT != 0 {
+            return None;
+        }
+        Some(match code {
+            13 | 57414 => Key::Enter,
+            27 => Key::Escape,
+            8 | 127 => Key::Backspace,
+            // The keypad.
+            57399..=57408 => Key::Char(char::from_digit(code - 57399, 10)?),
+            57417 => Key::Left,
+            57418 => Key::Right,
+            57419 => Key::Up,
+            57420 => Key::Down,
+            // Other keys without a character, such as `Ctrl` on its own.
+            0..=31 | 57344..=63743 => return None,
+            _ if self.modifiers == SHIFT => {
+                let shifted = self.shifted.and_then(char::from_u32);
+                Key::Char(shifted.or_else(|| Some(char::from_u32(code)?.to_ascii_uppercase()))?)
+            }
+            _ => Key::Char(char::from_u32(code)?),
+        })
+    }
+}
+
+/// The parameters and the last byte of the control sequence `bytes` start with,
+/// and its length.
+fn control(bytes: &[u8]) -> Option<(&[u8], u8, usize)> {
+    let tail = bytes.strip_prefix(b"\x1b[")?;
+    let end = tail.iter().position(|b| !(0x20..=0x3f).contains(b))?;
+    (0x40..=0x7e)
+        .contains(&tail[end])
+        .then(|| (&tail[..end], tail[end], end + 3))
+}
+
+/// The length of the `Ctrl+A` that `bytes` start with.
+fn prefix_length(bytes: &[u8]) -> Option<usize> {
+    if bytes.first() == Some(&PREFIX) {
+        return Some(1);
+    }
+    let (parameters, last, length) = control(bytes)?;
+    encoded(parameters, last)?.is_prefix().then_some(length)
+}
+
+/// The input split at a `Ctrl+A`.
+#[derive(Debug, PartialEq)]
+pub struct Split<'a> {
+    pub before: &'a [u8],
+    /// `Ctrl+A` as it arrived, which is how the program in the session expects
+    /// it.
+    pub prefix: &'a [u8],
+    pub after: &'a [u8],
+}
+
+/// Splits the input at the first `Ctrl+A`.
+pub fn split_prefix(bytes: &[u8]) -> Option<Split<'_>> {
+    (0..bytes.len()).find_map(|at| {
+        let end = at + prefix_length(&bytes[at..])?;
+        Some(Split {
+            before: &bytes[..at],
+            prefix: &bytes[at..end],
+            after: &bytes[end..],
+        })
+    })
+}
+
+/// How many bytes at the end may be the beginning of an encoded key whose rest
+/// is still to come. `Esc` and `Esc [` are keys of their own unless the
+/// terminal has `escape_encoded`.
+pub fn incomplete(bytes: &[u8], escape_encoded: bool) -> usize {
+    let Some(at) = bytes.iter().rposition(|byte| *byte == 0x1b) else {
+        return 0;
+    };
+    let tail = &bytes[at..];
+    let waiting = match tail {
+        [_] | [_, b'['] => escape_encoded,
+        [_, b'[', first, rest @ ..] => {
+            first.is_ascii_digit()
+                && rest
+                    .iter()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b';' | b':'))
+        }
+        _ => false,
+    };
+    if waiting && tail.len() <= MAX_SEQUENCE {
+        tail.len()
+    } else {
+        0
     }
 }
 
@@ -25,7 +199,7 @@ pub enum Key {
 }
 
 /// Reads the first key and returns the rest. Unknown sequences, such as mouse
-/// reports, are skipped.
+/// reports, and released keys are skipped.
 pub fn next_key(mut bytes: &[u8]) -> Option<(Key, &[u8])> {
     loop {
         let (&first, rest) = bytes.split_first()?;
@@ -34,7 +208,20 @@ pub fn next_key(mut bytes: &[u8]) -> Option<(Key, &[u8])> {
                 [b'[' | b'O', tail @ ..] => {
                     let end = tail.iter().position(|b| (0x40..=0x7e).contains(b))?;
                     let (parameters, after) = (&tail[..end], &tail[end + 1..]);
+                    // `CSI 1 ; modifiers : event A` for an arrow.
+                    let released = parameters.ends_with(b":3");
                     let key = match tail[end] {
+                        b'u' | b'~' => match encoded(parameters, tail[end]).and_then(|k| k.key()) {
+                            Some(key) => key,
+                            None => {
+                                bytes = after;
+                                continue;
+                            }
+                        },
+                        b'A' | b'B' | b'C' | b'D' if released => {
+                            bytes = after;
+                            continue;
+                        }
                         b'A' => Key::Up,
                         b'B' => Key::Down,
                         b'C' => Key::Right,
@@ -97,10 +284,95 @@ mod tests {
         keys
     }
 
+    fn split<'a>(before: &'a [u8], prefix: &'a [u8], after: &'a [u8]) -> Option<Split<'a>> {
+        Some(Split {
+            before,
+            prefix,
+            after,
+        })
+    }
+
     #[test]
     fn prefix_splits_the_input() {
-        assert_eq!(split_prefix(b"ls"), (&b"ls"[..], None));
-        assert_eq!(split_prefix(b"x\x01d"), (&b"x"[..], Some(&b"d"[..])));
+        assert_eq!(split_prefix(b"ls"), None);
+        assert_eq!(split_prefix(b"x\x01d"), split(b"x", b"\x01", b"d"));
+        for prefix in [
+            "\x1b[97;5u",
+            "\x1b[97;69u",
+            "\x1b[97;133u",
+            "\x1b[97;197u",
+            "\x1b[97;5:1u",
+            "\x1b[97;5:2u",
+            "\x1b[97::97;5u",
+            "\x1b[1092::97;5u",
+            "\x1b[27;5;97~",
+            "\x1b[27;5;65~",
+        ] {
+            let input = format!("x\x1b[A{prefix}d");
+            let expected = split(b"x\x1b[A", prefix.as_bytes(), b"d");
+            assert_eq!(split_prefix(input.as_bytes()), expected, "{prefix:?}");
+        }
+        // Released, other modifiers, other keys.
+        for other in [
+            "\x1b[97;5:3u",
+            "\x1b[97u",
+            "\x1b[97;6u",
+            "\x1b[97;7u",
+            "\x1b[98;5u",
+            "\x1b[113::97;5u",
+            "\x1b[27;3;97~",
+            "\x1b[5~",
+            "\x1b[?5u",
+            "\x1b[>5u",
+            "\x1b[97;5",
+        ] {
+            assert_eq!(split_prefix(other.as_bytes()), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn encoded_keys() {
+        assert_eq!(
+            all(
+                b"\x1b[100u\x1b[100;5u\x1b[107;129u\x1b[27u\x1b[13u\x1b[127u\x1b[1;129A\x1b[1;1:3B"
+            ),
+            [
+                Key::Char('d'),
+                Key::Ctrl('d'),
+                Key::Char('k'),
+                Key::Escape,
+                Key::Enter,
+                Key::Backspace,
+                Key::Up
+            ]
+        );
+        assert_eq!(
+            all(b"\x1b[100;1:3u\x1b[57442;5u\x1b[121;2u\x1b[49:33;2u\x1b[57401u\x1b[27;5;110~\x1b[100;3u"),
+            [
+                Key::Char('Y'),
+                Key::Char('!'),
+                Key::Char('2'),
+                Key::Ctrl('n')
+            ]
+        );
+    }
+
+    #[test]
+    fn beginnings_of_sequences_are_recognised() {
+        for (input, extended, length) in [
+            ("ab", true, 0),
+            ("ab\x1b", true, 1),
+            ("ab\x1b", false, 0),
+            ("\x1b[", true, 2),
+            ("\x1b[", false, 0),
+            ("x\x1b[97;5", false, 6),
+            ("\x1b[27;5;97", false, 9),
+            ("\x1b[97;5u", true, 0),
+            ("\x1b[<0;3", true, 0),
+            ("\x1bx", true, 0),
+        ] {
+            assert_eq!(incomplete(input.as_bytes(), extended), length, "{input:?}");
+        }
     }
 
     #[test]

@@ -23,7 +23,7 @@ Usage:
   spuk -v, --version                show the version
 
 Keys inside a session:
-  Ctrl+A            menu (arrow keys, Enter, Esc)
+  Ctrl+A            menu (arrow keys, Enter, Esc or q)
   Ctrl+A d          detach
   Ctrl+A k          kill the session
   Ctrl+A n          new session

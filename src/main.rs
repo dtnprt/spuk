@@ -2,6 +2,7 @@ mod cli;
 mod client;
 mod daemon;
 mod help;
+mod keyboard;
 mod keys;
 mod logo;
 mod overlay;

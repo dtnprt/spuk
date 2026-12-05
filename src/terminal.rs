@@ -6,6 +6,8 @@ use std::num::NonZeroU16;
 
 use vt100::capture::{BasicFormattedCaptureRange, BasicFormattedCaptureState};
 
+use crate::keyboard::Keyboard;
+
 /// How many lines of scrollback the daemon keeps.
 const HISTORY: usize = 2000;
 /// Longer incomplete sequences are not held back any further.
@@ -39,6 +41,7 @@ impl vt100::Callbacks for WindowTitle {
 
 pub struct Vt100 {
     parser: vt100::Parser<WindowTitle>,
+    keyboard: Keyboard,
 }
 
 impl Vt100 {
@@ -49,13 +52,17 @@ impl Vt100 {
             HISTORY,
             WindowTitle::default(),
         );
-        Self { parser }
+        Self {
+            parser,
+            keyboard: Keyboard::default(),
+        }
     }
 }
 
 impl Terminal for Vt100 {
     fn process(&mut self, bytes: &[u8]) {
         self.parser.process(bytes);
+        self.keyboard.process(bytes);
     }
 
     fn resize(&mut self, rows: u16, cols: u16) {
@@ -101,9 +108,10 @@ impl Terminal for Vt100 {
         out.extend_from_slice(screen.cursor_state_formatted().as_bytes());
         if fullscreen {
             self.parser.process(b"\x1b[?47h");
-            out.extend_from_slice(b"\x1b[?1049h");
+            out.extend_from_slice(&self.keyboard.restore("\x1b[?1049h"));
             out.extend_from_slice(self.parser.screen().contents_formatted().as_bytes());
         } else {
+            out.extend_from_slice(&self.keyboard.restore(""));
             out.extend_from_slice(self.parser.screen().attributes_formatted().as_bytes());
         }
         out.extend_from_slice(self.parser.screen().input_mode_formatted().as_bytes());
@@ -116,25 +124,37 @@ impl Terminal for Vt100 {
 }
 
 /// Remembers in the client which modes the session has switched on.
-pub struct Modes(vt100::Parser);
+pub struct Modes {
+    screen: vt100::Parser,
+    keyboard: Keyboard,
+}
 
 impl Modes {
     pub fn new() -> Self {
-        Self(vt100::Parser::new(nonzero(24), nonzero(80), 0))
+        Self {
+            screen: vt100::Parser::new(nonzero(24), nonzero(80), 0),
+            keyboard: Keyboard::default(),
+        }
     }
 
     pub fn process(&mut self, bytes: &[u8]) {
-        self.0.process(bytes);
+        self.screen.process(bytes);
+        self.keyboard.process(bytes);
+    }
+
+    /// Does the terminal encode `Esc`?
+    pub fn escape_encoded(&mut self) -> bool {
+        self.keyboard.escape_encoded()
     }
 
     /// Is the session currently in full screen mode?
     pub fn fullscreen(&self) -> bool {
-        self.0.screen().alternate_screen()
+        self.screen.screen().alternate_screen()
     }
 
     /// Sets cursor and attributes the way the session had them last.
     pub fn cursor(&self) -> Vec<u8> {
-        let screen = self.0.screen();
+        let screen = self.screen.screen();
         let visibility: &[u8] = if screen.hide_cursor() {
             b"\x1b[?25l"
         } else {
@@ -145,11 +165,13 @@ impl Modes {
 
     /// Sequences that bring the terminal back to normal.
     pub fn reset(&self) -> Vec<u8> {
-        let screen = self.0.screen();
-        let mut out = Vec::new();
-        if screen.alternate_screen() {
-            out.extend_from_slice(b"\x1b[?1049l");
-        }
+        let screen = self.screen.screen();
+        let leave = if screen.alternate_screen() {
+            "\x1b[?1049l"
+        } else {
+            ""
+        };
+        let mut out = self.keyboard.reset(leave);
         let normal = vt100::Parser::new(nonzero(24), nonzero(80), 0);
         out.extend_from_slice(normal.screen().input_mode_diff(screen).as_bytes());
         // Focus reports, cursor, attributes and scroll region.

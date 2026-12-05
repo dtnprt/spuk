@@ -73,7 +73,7 @@ cargo install --git https://github.com/dtnprt/spuk
 
 ## Keys inside a session
 
-`Ctrl+A` opens the menu, which works with the arrow keys, `Enter` and `Esc`.
+`Ctrl+A` opens the menu, which works with the arrow keys, `Enter` and `Esc`; `q` closes it.
 
 | Key after `Ctrl+A` | Effect |
 |---|---|

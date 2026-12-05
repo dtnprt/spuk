@@ -718,3 +718,121 @@ fn pkgbuild_has_the_current_version() {
     let line = concat!("_version=", env!("CARGO_PKG_VERSION"), "\n");
     assert!(include_str!("../packaging/arch/PKGBUILD").contains(line));
 }
+
+/// What programs such as Claude Code send to have `Ctrl+A` and others encoded:
+/// the kitty keyboard protocol and `modifyOtherKeys`.
+const EXTENDED: &str = "printf '\\033[>5u\\033[>4;2m'; echo on$((1+1))\r";
+
+#[test]
+fn encoded_ctrl_a_opens_the_menu() {
+    // Kitty, with Caps Lock and Num Lock, with an event type, with the key of
+    // the base layout, and `modifyOtherKeys`.
+    for (tag, prefix) in [
+        "\x1b[97;5u",
+        "\x1b[97;197u",
+        "\x1b[97;5:1u",
+        "\x1b[1092::97;5u",
+        "\x1b[27;5;97~",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let runtime = Runtime::new(&format!("n{tag}"));
+        let mut terminal = runtime.spuk(&[]);
+        terminal.expect("$ ");
+        terminal.send(EXTENDED);
+        terminal.expect("on2");
+        terminal.send(prefix);
+        terminal.expect(" SPUK ");
+        // The release of the keys is not a key of the menu.
+        terminal.send("\x1b[97;5:3u");
+        terminal.send("\x1b[100u");
+        terminal.expect("detached from session");
+        assert_eq!(terminal.exit_code(), 0);
+    }
+}
+
+#[test]
+fn encoded_keys_in_the_menu_and_split_sequences() {
+    let runtime = Runtime::new("o");
+    let mut terminal = runtime.spuk(&["-S", "keys"]);
+    terminal.expect("$ ");
+    terminal.send(EXTENDED);
+    terminal.expect("on2");
+
+    // Arriving in pieces, closed again by an encoded Esc.
+    for piece in ["\x1b", "[9", "7;5", "u"] {
+        terminal.send(piece);
+        thread::sleep(Duration::from_millis(20));
+    }
+    terminal.expect(" SPUK ");
+    terminal.send("\x1b[27u");
+    terminal.expect("\x1b[?1049l");
+
+    // `q` closes the menu, plain and encoded.
+    for q in ["q", "\x1b[113u"] {
+        terminal.send("\x1b[97;5u");
+        terminal.expect(" SPUK ");
+        terminal.send(q);
+        terminal.expect("\x1b[?1049l");
+    }
+
+    // Right arrow to "Detach", encoded Enter.
+    terminal.send("\x1b[27;5;97~");
+    terminal.expect(" SPUK ");
+    terminal.send("\x1b[1;129C");
+    terminal.send("\x1b[13u");
+    terminal.expect("detached from session keys");
+    assert_eq!(terminal.exit_code(), 0);
+}
+
+#[test]
+fn ctrl_a_a_passes_on_the_encoding_and_other_keys_stay() {
+    let runtime = Runtime::new("q");
+    let mut terminal = runtime.spuk(&[]);
+    terminal.expect("$ ");
+    terminal.send(
+        "printf '\\033[>5u'; stty raw -echo; echo go$((1+1)); head -c17 | od -An -c; stty sane\r",
+    );
+    terminal.expect("go2");
+    // Ctrl+B, then Ctrl+A a, then a lone Esc.
+    terminal.send("\x1b[98;5u");
+    terminal.send("\x1b[97;133u");
+    terminal.expect(" SPUK ");
+    terminal.send("\x1b[97u");
+    terminal.expect("\x1b[?1049l");
+    terminal.send("\x1b");
+    // 17 bytes: 16 in the first line of `od`, the lone Esc in the second.
+    terminal.expect("033   [   9   8   ;   5   u 033   [   9   7   ;   1   3   3   u");
+    terminal.expect("033");
+}
+
+#[test]
+fn the_keyboard_mode_is_reset_and_restored() {
+    let runtime = Runtime::new("r");
+    let mut first = runtime.spuk(&["-S", "mode"]);
+    first.expect("$ ");
+    first.send(EXTENDED);
+    first.expect("on2");
+    first.send("\x1b[97;5u");
+    first.expect(" SPUK ");
+    first.send("d");
+    // Popped and reset on the way out.
+    first.expect("\x1b[<1u");
+    first.expect("\x1b[>4m");
+    assert_eq!(first.exit_code(), 0);
+
+    let mut second = runtime.spuk(&["-r", "mode"]);
+    second.expect("\x1b[>5u");
+    second.expect("\x1b[>4;2m");
+
+    // Switching to a new session leaves the mode behind, going back restores it.
+    second.send("\x1b[97;5u");
+    second.expect(" SPUK ");
+    second.send("n");
+    second.expect("\x1b[<1u");
+    second.expect("SPUK 2");
+    second.send("exit\r");
+    second.expect("SPUK 1 mode");
+    second.expect("\x1b[>5u");
+}
