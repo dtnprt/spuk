@@ -19,16 +19,20 @@ use std::process::ExitCode;
 
 use help::{USAGE, VERSION, WEBSITE};
 
-/// Prints `text`, on a terminal in colour below the logo. Redirected output
-/// stays plain, and `NO_COLOR` keeps the text so.
+/// Prints the version and `text`, on a terminal in colour below the logo.
+/// Redirected output stays plain, and `NO_COLOR` keeps the text so. The website
+/// is part of the logo; without it, it follows the version.
 fn show(text: &str) -> anyhow::Result<u8> {
     let mut out = std::io::stdout().lock();
     let (logo, text) = if !out.is_terminal() {
-        (String::new(), text.to_owned())
-    } else if std::env::var_os("NO_COLOR").is_some() {
-        (logo::render(), text.to_owned())
+        (String::new(), [VERSION, "\n", WEBSITE, "\n", text].concat())
     } else {
-        (logo::render(), help::colour(text))
+        let text = [VERSION, "\n", text].concat();
+        if std::env::var_os("NO_COLOR").is_some() {
+            (logo::render(), text)
+        } else {
+            (logo::render(), help::colour(&text))
+        }
     };
     // A closed pipe, as with `spuk -h | head -1`, is not an error.
     match out.write_all([logo, text].concat().as_bytes()) {
@@ -48,8 +52,8 @@ fn main() -> ExitCode {
     };
     let result = match command {
         cli::Command::New { name, command } => client::new_session(name, &command),
-        cli::Command::Help => show(&[VERSION, "\n", WEBSITE, "\n\n", USAGE].concat()),
-        cli::Command::Version => show(&[VERSION, "\n", WEBSITE, "\n"].concat()),
+        cli::Command::Help => show(&["\n", USAGE].concat()),
+        cli::Command::Version => show(""),
         cli::Command::List => client::list(),
         cli::Command::Resume { name, detach } => client::resume(name, detach),
         cli::Command::ResumeOrNew { name, detach } => client::resume_or_new(&name, detach),
