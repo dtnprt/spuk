@@ -9,7 +9,15 @@ spuk runs on Windows with the same structure as on Linux: one daemon per session
 
 ## Installation
 
-Each release has a zip with `spuk.exe`. It needs no further libraries; put it into a directory in your `PATH`.
+In PowerShell, without administrator rights:
+
+```powershell
+irm https://dtnprt.github.io/spuk/install.ps1 | iex
+```
+
+[install.ps1](../install.ps1) puts `spuk.exe` of the newest release into `%LOCALAPPDATA%\Programs\spuk` and adds that directory to your `PATH`.
+
+By hand: each release has a zip with `spuk.exe`. It needs no further libraries; put it into a directory in your `PATH`.
 
 ## Building
 

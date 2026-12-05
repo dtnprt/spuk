@@ -18,6 +18,14 @@ curl -fsSL https://dtnprt.github.io/spuk/install.sh | sh
 
 [install.sh](install.sh) downloads the newest release and checks its SHA-256 sum. `SPUK_VERSION` and `SPUK_INSTALL_DIR` choose another version or directory. To remove spuk again, delete `~/.local/bin/spuk`.
 
+On Windows (x86_64), in PowerShell, without administrator rights, into `%LOCALAPPDATA%\Programs\spuk`:
+
+```powershell
+irm https://dtnprt.github.io/spuk/install.ps1 | iex
+```
+
+[install.ps1](install.ps1) does the same for Windows and adds that directory to your `PATH`. To remove spuk again, delete the directory.
+
 The archive from the [releases](https://github.com/dtnprt/spuk/releases) contains a statically linked binary for Linux (x86_64):
 
 ```bash
