@@ -28,6 +28,6 @@
 
 ## Prepared, not tried out yet
 
-- [ ] Releases built by GitHub Actions: the workflows have not run yet
-- [ ] Binaries for Linux on ARM64: compiles; built and tested only by the workflows
-- [ ] macOS: compiles; never run
+- [x] Releases built by GitHub Actions
+- [x] Binaries for Linux on ARM64: built and tested by the workflows, not tried by hand
+- [ ] macOS: experimental. Unit tests pass, 5 of 24 end-to-end tests fail (no `/proc`, other tools, resizing `vim`); never tried by hand

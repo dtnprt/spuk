@@ -475,7 +475,7 @@ impl Overlay {
                     (ORANGE, "attached")
                 } else {
                     match s.news() {
-                        Some("bell") => (ORANGE, "bell !"),
+                        Some("bell") => (ORANGE, "🔔 bell"),
                         Some(_) => (CYAN, "output *"),
                         None if s.old_version() => (COMMENT, "old"),
                         None => (COMMENT, "detached"),
@@ -496,7 +496,7 @@ impl Overlay {
                         if own { CURRENT } else { STRONG },
                         format!("{}  ", column(&s.name, name_width)),
                     ),
-                    (quiet(style), format!("{state:<9}")),
+                    (quiet(style), column(state, 9)),
                     (TEXT, "  ".to_owned()),
                     (YELLOW, shorten(&s.command)),
                 ]
@@ -973,7 +973,7 @@ mod tests {
         menu.input(DOWN);
         let screen = menu.render(20, 76);
         assert!(
-            screen.contains("bell !") && screen.contains("old"),
+            screen.contains("🔔 bell") && screen.contains("old"),
             "{screen:?}"
         );
         assert!(screen.contains("/srv/b · started 1m ago"), "{screen:?}");
@@ -982,6 +982,25 @@ mod tests {
             table[2].contains("bell") && table[3].contains("old"),
             "{table:#?}"
         );
+    }
+
+    #[test]
+    fn the_bell_keeps_the_columns_aligned() {
+        let mut sessions = vec![info("1", "a"), info("2", "b")];
+        sessions[1].details.as_mut().unwrap().bell = true;
+        let screen = Overlay::new(sessions, "1").render(20, 60);
+        let mut terminal = vt100::Parser::new(
+            std::num::NonZeroU16::new(20).unwrap(),
+            std::num::NonZeroU16::new(60).unwrap(),
+            0,
+        );
+        terminal.process(screen.as_bytes());
+        let rows: Vec<String> = terminal.screen().rows(0, 60).collect();
+        let column = |word: &str| {
+            let row = rows.iter().find(|row| row.contains(word)).unwrap();
+            width(&row[..row.rfind("sh").unwrap()])
+        };
+        assert_eq!(column("current"), column("🔔"));
     }
 
     #[test]
