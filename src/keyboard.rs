@@ -1,6 +1,6 @@
 //! The keyboard modes a session switches on in the terminal: the flags of the
 //! kitty keyboard protocol and `modifyOtherKeys` of xterm. With either of them
-//! keys such as `Ctrl+A` arrive as escape sequences.
+//! keys such as `Ctrl+Space` arrive as escape sequences.
 //!
 //! The screen library does not know these modes, so they are followed here: to
 //! take them back on detach and to switch them on again on reattach.

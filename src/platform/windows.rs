@@ -29,8 +29,8 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS, OpenProcess,
-    PROCESS_TERMINATE, TerminateProcess,
+    CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
+    OpenProcess, PROCESS_TERMINATE, TerminateProcess,
 };
 
 use super::{Claim, Nesting};
@@ -203,8 +203,35 @@ pub fn end_process(pid: u32, _force: bool) {
     }
 }
 
+/// Has `shell` started anything that still runs?
+pub fn busy(_master: &dyn MasterPty, shell: u32) -> bool {
+    parents().values().any(|parent| *parent == shell)
+}
+
+/// Windows does not tell the working directory of another process.
+pub fn working_directory(_pid: u32) -> Option<String> {
+    None
+}
+
+/// Runs a command line of the user in `cmd`, without waiting for it.
+pub fn run_in_shell(line: &str, environment: &[(&str, &str)]) {
+    let child = Command::new("cmd.exe")
+        .arg("/C")
+        // `cmd` has quoting rules of its own: the line goes to it as it is.
+        .raw_arg(line)
+        .envs(environment.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    if let Ok(mut child) = child {
+        thread::spawn(move || child.wait());
+    }
+}
+
 /// ConPTY asks the terminal to encode keys in a format of its own, in which
-/// `Ctrl+A` would go unnoticed. The request must not reach the user's
+/// the prefix key would go unnoticed. The request must not reach the user's
 /// terminal; ordinary escape sequences work just as well.
 pub fn clean_output(mut bytes: Vec<u8>) -> Vec<u8> {
     const REQUEST: &[u8] = b"\x1b[?9001h";

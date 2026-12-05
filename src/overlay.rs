@@ -1,9 +1,9 @@
-//! The menu behind `Ctrl+A` and the choice between ambiguous names. Only state
+//! The menu behind the prefix key and the choice between ambiguous names. Only state
 //! and rendering live here; the client carries things out.
 
 use unicode_width::UnicodeWidthChar;
 
-use crate::keys::{Key, next_key};
+use crate::keys::{Key, Prefix, next_key};
 use crate::session::{Info, shorten};
 use crate::theme::*;
 
@@ -46,6 +46,8 @@ enum View {
         yes: bool,
         shortcut: bool,
     },
+    /// Only the sessions matching the text are offered.
+    Filter(String),
     /// Entering a name; `target` is missing for a new session.
     Name {
         target: Option<String>,
@@ -61,6 +63,8 @@ pub struct Overlay {
     action: usize,
     view: View,
     pub message: String,
+    /// The key the menu was opened with.
+    pub prefix: Prefix,
 }
 
 impl Overlay {
@@ -73,6 +77,7 @@ impl Overlay {
             action: 0,
             view: View::List,
             message: String::new(),
+            prefix: Prefix::default(),
         }
     }
 
@@ -86,6 +91,66 @@ impl Overlay {
         self.sessions = sessions;
         self.action = 0;
         self.view = View::List;
+    }
+
+    /// The sessions on offer, as indices into `sessions`.
+    fn visible(&self) -> Vec<usize> {
+        let wanted = match &self.view {
+            View::Filter(text) => text.to_lowercase(),
+            _ => String::new(),
+        };
+        (0..self.sessions.len())
+            .filter(|i| {
+                let s = &self.sessions[*i];
+                let directory = s.directory().unwrap_or_default();
+                [&s.number_text(), &s.name, &s.command, &directory]
+                    .iter()
+                    .any(|field| field.to_lowercase().contains(&wanted))
+            })
+            .collect()
+    }
+
+    fn filter_key(&mut self, key: Key) -> Option<Outcome> {
+        let View::Filter(text) = &mut self.view else {
+            return None;
+        };
+        match key {
+            Key::Char(c) if text.len() < 64 => text.push(c),
+            Key::Backspace => {
+                if text.pop().is_none() {
+                    self.view = View::List;
+                }
+            }
+            Key::Escape => self.view = View::List,
+            Key::Up | Key::Down => {
+                let visible = self.visible();
+                if let Some(at) = visible.iter().position(|i| *i == self.selected) {
+                    let step = if key == Key::Up { visible.len() - 1 } else { 1 };
+                    self.selected = visible[(at + step) % visible.len()];
+                }
+            }
+            Key::Enter => {
+                if !self.visible().contains(&self.selected) {
+                    return None;
+                }
+                let id = self.sessions[self.selected].id.clone();
+                return Some(if id == self.current {
+                    Outcome::Close
+                } else {
+                    Outcome::Switch(id)
+                });
+            }
+            _ => {}
+        }
+        // The choice stays on something that is shown.
+        let visible = self.visible();
+        if !visible.contains(&self.selected)
+            && let Some(first) = visible.first()
+        {
+            self.selected = *first;
+        }
+        self.action = 0;
+        None
     }
 
     fn actions(&self) -> &'static [Action] {
@@ -118,6 +183,7 @@ impl Overlay {
         self.message.clear();
         match &mut self.view {
             View::List => return self.list_key(key),
+            View::Filter(_) => return self.filter_key(key),
             View::Confirm { yes, shortcut } => {
                 let answer = match key {
                     Key::Left | Key::Right | Key::Up | Key::Down => {
@@ -174,6 +240,11 @@ impl Overlay {
             }
             Key::Enter => return self.activate(),
             Key::Escape | Key::Char('q' | 'Q') => return Some(Outcome::Close),
+            Key::Char('/') => {
+                self.view = View::Filter(String::new());
+                // From the entry for a new session back to a session.
+                self.selected = self.selected.min(self.sessions.len().saturating_sub(1));
+            }
             Key::Char(digit @ '0'..='9') => return self.jump(digit),
             Key::Char('d') | Key::Ctrl('d') => return Some(Outcome::Detach),
             Key::Char('a') => return Some(Outcome::SendPrefix),
@@ -238,6 +309,26 @@ impl Overlay {
         None
     }
 
+    /// What the list has no column for, about the selected session.
+    fn about(&self) -> Vec<Part> {
+        let Some(s) = self.sessions.get(self.selected) else {
+            return Vec::new();
+        };
+        let mut facts = Vec::new();
+        facts.extend(s.directory());
+        facts.extend(s.age().map(|age| format!("started {age} ago")));
+        match s.details.as_ref() {
+            Some(details) if details.watchers > 0 => {
+                facts.push(format!("{} watching", details.watchers));
+            }
+            _ => {}
+        }
+        if s.old_version() {
+            facts.push("older version".to_owned());
+        }
+        vec![(COMMENT, format!("   {}", facts.join(" · ")))]
+    }
+
     /// The line below the list: buttons, confirmation or input field.
     fn controls(&self) -> Vec<Part> {
         let button = |label: &str, active: bool, chosen: &'static str| {
@@ -260,6 +351,19 @@ impl Overlay {
                 })
                 .collect(),
             View::List => vec![gap(), button("New session", true, BUTTON)],
+            View::Filter(text) => vec![
+                (CYAN, " Filter: ".to_owned()),
+                (YELLOW, text.clone()),
+                (BUTTON, " ".to_owned()),
+                (
+                    ORANGE,
+                    if self.visible().is_empty() {
+                        "  nothing matches".to_owned()
+                    } else {
+                        String::new()
+                    },
+                ),
+            ],
             View::Confirm { yes, .. } => {
                 let name = self
                     .sessions
@@ -306,7 +410,11 @@ impl Overlay {
                     (TEXT, " ".to_owned()),
                     (BUTTON, format!(" current: {name} ")),
                 ];
-                own.extend(keys(&[("d", "detach"), ("k", "kill"), ("a", "Ctrl+A")]));
+                own.extend(keys(&[
+                    ("d", "detach"),
+                    ("k", "kill"),
+                    ("a", &self.prefix.name()),
+                ]));
                 vec![
                     keys(&[
                         ("↑↓", "session"),
@@ -314,13 +422,22 @@ impl Overlay {
                         ("Enter", "OK"),
                         ("Esc/q", "back"),
                     ]),
-                    keys(&[("1-9,0", "switch"), ("n", "new")]),
+                    keys(&[
+                        ("1-9,0", "switch"),
+                        ("n", "new"),
+                        ("/", "filter"),
+                        (&format!("{} again", self.prefix.name()), "previous"),
+                    ]),
                     own,
                 ]
             }
             View::Confirm { .. } => vec![
                 keys(&[("←→", "choose"), ("Enter", "OK"), ("Esc", "back")]),
                 keys(&[("y", "yes"), ("n", "no"), ("q", "close")]),
+            ],
+            View::Filter(_) => vec![
+                keys(&[("↑↓", "session"), ("Enter", "switch"), ("Esc", "back")]),
+                Vec::new(),
             ],
             View::Name { target: None, .. } => vec![
                 keys(&[("Enter", "OK"), ("Esc", "back")]),
@@ -357,7 +474,12 @@ impl Overlay {
                 } else if s.attached {
                     (ORANGE, "attached")
                 } else {
-                    (COMMENT, "detached")
+                    match s.news() {
+                        Some("bell") => (ORANGE, "bell !"),
+                        Some(_) => (CYAN, "output *"),
+                        None if s.old_version() => (COMMENT, "old"),
+                        None => (COMMENT, "detached"),
+                    }
                 };
                 // Comment grey would hardly be readable on the highlighted row.
                 let quiet = |style| {
@@ -380,19 +502,26 @@ impl Overlay {
                 ]
             })
             .collect();
-        entries.push(vec![
-            (PINK, marker(self.selected == self.sessions.len())),
-            (GREEN, "   +  new session".to_owned()),
-        ]);
+        // With a filter only what matches is shown, and nothing new offered.
+        let mut shown = self.visible();
+        if !matches!(self.view, View::Filter(_)) {
+            shown.push(self.sessions.len());
+            entries.push(vec![
+                (PINK, marker(self.selected == self.sessions.len())),
+                (GREEN, "   +  new session".to_owned()),
+            ]);
+        }
 
         let hints = self.hints();
         let footer = 6 + hints.len() + usize::from(!self.message.is_empty());
         let room = rows.saturating_sub(footer).max(1);
-        let first = (self.selected + 1).saturating_sub(room);
+        let position = shown.iter().position(|i| *i == self.selected);
+        let first = (position.unwrap_or(0) + 1).saturating_sub(room);
 
         let mut lines = vec![border('╭', " SPUK ", '╮', inner, BACKGROUND)];
         lines.push(boxed(&[(CYAN, header)], inner, BACKGROUND, BACKGROUND));
-        for (i, entry) in entries.iter().enumerate().skip(first).take(room) {
+        for &i in shown.iter().skip(first).take(room) {
+            let entry = &entries[i];
             let background = if i == self.selected {
                 HIGHLIGHT
             } else {
@@ -400,7 +529,7 @@ impl Overlay {
             };
             lines.push(boxed(entry, inner, BACKGROUND, background));
         }
-        lines.push(boxed(&[], inner, BACKGROUND, BACKGROUND));
+        lines.push(boxed(&self.about(), inner, BACKGROUND, BACKGROUND));
         lines.push(boxed(&self.controls(), inner, BACKGROUND, BACKGROUND));
         if !self.message.is_empty() {
             let message = format!(" ! {}", self.message);
@@ -503,6 +632,85 @@ pub fn table(sessions: &[Info], state: impl Fn(&Info) -> &'static str) -> Vec<St
     lines
 }
 
+/// Longer directories are cut at the front.
+fn short_directory(session: &Info) -> String {
+    const ROOM: usize = 30;
+    let Some(directory) = session.directory() else {
+        return "-".to_owned();
+    };
+    let clean: Vec<char> = directory
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if clean.len() <= ROOM {
+        return clean.into_iter().collect();
+    }
+    let end: String = clean[clean.len() - ROOM + 1..].iter().collect();
+    format!("…{end}")
+}
+
+/// The table of `-ls` without colours.
+pub fn overview(sessions: &[Info]) -> Vec<String> {
+    if sessions.is_empty() {
+        return Vec::new();
+    }
+    let longest = |header: &str, cells: &[String]| {
+        cells
+            .iter()
+            .map(|cell| width(cell))
+            .fold(header.len(), usize::max)
+    };
+    let names: Vec<String> = sessions.iter().map(|s| s.name.clone()).collect();
+    let directories: Vec<String> = sessions.iter().map(short_directory).collect();
+    let (name_width, directory_width) =
+        (longest("NAME", &names), longest("DIRECTORY", &directories));
+    let row = |cells: [&str; 8]| {
+        let [number, name, pid, state, age, news, directory, command] = cells;
+        format!(
+            "{number:>3}  {}  {pid:>7}  {state:<8}  {age:>4}  {news:<6}  {}  {command}",
+            column(name, name_width),
+            column(directory, directory_width)
+        )
+        .trim_end()
+        .to_owned()
+    };
+    let mut lines = vec![row([
+        "NR",
+        "NAME",
+        "PID",
+        "STATE",
+        "AGE",
+        "NEWS",
+        "DIRECTORY",
+        "COMMAND",
+    ])];
+    lines.extend(sessions.iter().zip(&directories).map(|(s, directory)| {
+        let pid = match s.pid {
+            0 => "-".to_owned(),
+            pid => pid.to_string(),
+        };
+        row([
+            &s.number_text(),
+            &s.name,
+            &pid,
+            if s.attached { "attached" } else { "detached" },
+            &s.age().unwrap_or_else(|| "-".to_owned()),
+            news_or_old(s),
+            directory,
+            &shorten(&s.command),
+        ])
+    }));
+    lines
+}
+
+fn news_or_old(session: &Info) -> &'static str {
+    match session.news() {
+        Some(news) => news,
+        None if session.old_version() => "old",
+        None => "-",
+    }
+}
+
 /// The list of `-ls` on a terminal: the box and colours of the overlay, but
 /// without a background, which would stand out on transparent terminals.
 /// `current` is the session the call comes from.
@@ -515,7 +723,11 @@ pub fn listing(sessions: &[Info], current: Option<&str>, cols: u16) -> String {
     let name = |text: &str| format!("{}  ", column(text, name_width));
     let mut lines: Vec<Vec<Part>> = vec![vec![(
         CYAN,
-        format!("  NR  {}    PID  {:<9}  COMMAND ", name("NAME"), "STATE"),
+        format!(
+            "  NR  {}    PID  {:<9}   AGE  NEWS    COMMAND ",
+            name("NAME"),
+            "STATE"
+        ),
     )]];
     lines.extend(sessions.iter().map(|s| {
         let (style, state) = if current == Some(s.id.as_str()) {
@@ -534,7 +746,13 @@ pub fn listing(sessions: &[Info], current: Option<&str>, cols: u16) -> String {
             (STRONG, name(&s.name)),
             (TEXT, format!("{pid:>7}  ")),
             (style, format!("{state:<9}  ")),
+            (
+                TEXT,
+                format!("{:>4}  ", s.age().unwrap_or_else(|| "-".to_owned())),
+            ),
+            (ORANGE, format!("{:<6}  ", news_or_old(s))),
             (YELLOW, format!("{} ", shorten(&s.command))),
+            (COMMENT, format!(" {} ", short_directory(s))),
         ]
     }));
     if sessions.is_empty() {
@@ -583,6 +801,7 @@ pub fn fit(line: &str, cols: u16) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::Details;
 
     fn info(id: &str, name: &str) -> Info {
         Info {
@@ -593,6 +812,12 @@ mod tests {
             attached: false,
             command: "sh".into(),
             outdated: false,
+            details: Some(Details {
+                version: crate::help::NUMBER.into(),
+                age: 90,
+                directory: format!("/srv/{name}"),
+                ..Details::default()
+            }),
         }
     }
 
@@ -713,6 +938,50 @@ mod tests {
         assert_eq!(menu.input(b"q"), Some(Outcome::Close));
         assert_eq!(menu.input(b"k"), None);
         assert_eq!(menu.input(b"q"), Some(Outcome::Close));
+    }
+
+    #[test]
+    fn typing_filters_the_list() {
+        let sessions = vec![info("1", "alpha"), info("2", "beta"), info("3", "gamma")];
+        let mut menu = Overlay::new(sessions, "1");
+        // Shortcut letters are only text here.
+        assert_eq!(menu.input(b"/ta"), None);
+        let screen = menu.render(20, 76);
+        assert!(
+            screen.contains("beta") && !screen.contains("gamma"),
+            "{screen:?}"
+        );
+        assert!(!screen.contains("new session"));
+        assert_eq!(menu.input(b"\r"), Some(Outcome::Switch("2".into())));
+        // Backspace, Down among the matches, the directory counts as well.
+        menu.input(b"\x7f\x7f/srv");
+        menu.input(DOWN);
+        assert_eq!(menu.input(b"\r"), Some(Outcome::Switch("3".into())));
+        menu.input(b"xyz");
+        assert!(menu.render(20, 76).contains("nothing matches"));
+        assert_eq!(menu.input(b"\r"), None);
+        assert_eq!(menu.input(b"\x1b"), None);
+        assert_eq!(menu.input(b"d"), Some(Outcome::Detach));
+    }
+
+    #[test]
+    fn news_and_details_are_shown() {
+        let mut sessions = vec![info("1", "a"), info("2", "b"), info("3", "c")];
+        sessions[1].details.as_mut().unwrap().bell = true;
+        sessions[2].details = None;
+        let mut menu = Overlay::new(sessions.clone(), "1");
+        menu.input(DOWN);
+        let screen = menu.render(20, 76);
+        assert!(
+            screen.contains("bell !") && screen.contains("old"),
+            "{screen:?}"
+        );
+        assert!(screen.contains("/srv/b · started 1m ago"), "{screen:?}");
+        let table = overview(&sessions);
+        assert!(
+            table[2].contains("bell") && table[3].contains("old"),
+            "{table:#?}"
+        );
     }
 
     #[test]

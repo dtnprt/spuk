@@ -8,8 +8,6 @@ use vt100::capture::{BasicFormattedCaptureRange, BasicFormattedCaptureState};
 
 use crate::keyboard::Keyboard;
 
-/// How many lines of scrollback the daemon keeps.
-const HISTORY: usize = 2000;
 /// Longer incomplete sequences are not held back any further.
 const MAX_PENDING: usize = 64 * 1024;
 
@@ -24,33 +22,45 @@ pub trait Terminal: Send {
     fn snapshot(&mut self) -> Vec<u8>;
     /// Repaints only the visible screen.
     fn redraw(&self) -> Vec<u8>;
+    /// The screen as plain text, optionally with the scrollback before it.
+    fn text(&mut self, scrollback: bool) -> String;
+    /// Has the bell rung since the last question?
+    fn take_bell(&mut self) -> bool;
 }
 
 fn nonzero(value: u16) -> NonZeroU16 {
     NonZeroU16::new(value).unwrap_or(NonZeroU16::MIN)
 }
 
+/// What the screen library reports besides the picture.
 #[derive(Default)]
-struct WindowTitle(Vec<u8>);
+struct Events {
+    title: Vec<u8>,
+    bell: bool,
+}
 
-impl vt100::Callbacks for WindowTitle {
+impl vt100::Callbacks for Events {
     fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
-        self.0 = title.to_vec();
+        self.title = title.to_vec();
+    }
+
+    fn audible_bell(&mut self, _: &mut vt100::Screen) {
+        self.bell = true;
     }
 }
 
 pub struct Vt100 {
-    parser: vt100::Parser<WindowTitle>,
+    parser: vt100::Parser<Events>,
     keyboard: Keyboard,
 }
 
 impl Vt100 {
-    pub fn new(rows: u16, cols: u16) -> Self {
+    pub fn new(rows: u16, cols: u16, history: usize) -> Self {
         let parser = vt100::Parser::new_with_callbacks(
             nonzero(rows),
             nonzero(cols),
-            HISTORY,
-            WindowTitle::default(),
+            history,
+            Events::default(),
         );
         Self {
             parser,
@@ -77,6 +87,43 @@ impl Terminal for Vt100 {
 
     fn redraw(&self) -> Vec<u8> {
         self.parser.screen().contents_formatted().into_bytes()
+    }
+
+    fn text(&mut self, scrollback: bool) -> String {
+        let (rows, cols) = self.parser.screen().size();
+        let mut lines = Vec::new();
+        if scrollback {
+            self.parser.screen_mut().set_scrollback(usize::MAX);
+            let mut left = self.parser.screen().scrollback();
+            // A screen full at a time.
+            while left > 0 {
+                self.parser.screen_mut().set_scrollback(left);
+                let count = left.min(rows.get().into());
+                lines.extend(self.parser.screen().rows(0, cols.get()).take(count));
+                left -= count;
+            }
+            self.parser.screen_mut().set_scrollback(0);
+        }
+        lines.extend(
+            self.parser
+                .screen()
+                .rows(0, cols.get())
+                .take(rows.get().into()),
+        );
+        let mut text = String::new();
+        for line in lines {
+            text.push_str(line.trim_end());
+            text.push('\n');
+        }
+        text.truncate(text.trim_end_matches('\n').len());
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text
+    }
+
+    fn take_bell(&mut self) -> bool {
+        std::mem::take(&mut self.parser.callbacks_mut().bell)
     }
 
     fn snapshot(&mut self) -> Vec<u8> {
@@ -115,7 +162,7 @@ impl Terminal for Vt100 {
             out.extend_from_slice(self.parser.screen().attributes_formatted().as_bytes());
         }
         out.extend_from_slice(self.parser.screen().input_mode_formatted().as_bytes());
-        let title = &self.parser.callbacks().0;
+        let title = &self.parser.callbacks().title;
         if !title.is_empty() {
             out.extend_from_slice(&[b"\x1b]2;", title.as_slice(), b"\x07"].concat());
         }
@@ -272,7 +319,7 @@ mod tests {
 
     #[test]
     fn screen_and_scrollback_return() {
-        let mut session = Vt100::new(4, 10);
+        let mut session = Vt100::new(4, 10, 100);
         session.process(b"one\r\ntwo\r\n\x1b[31mthree\x1b[0m\r\n0123456789wrapped\r\n\r\n$ ab");
         let mut terminal = real(4, 10);
         terminal.process(b"before");
@@ -289,7 +336,7 @@ mod tests {
 
     #[test]
     fn almost_empty_screen() {
-        let mut session = Vt100::new(5, 20);
+        let mut session = Vt100::new(5, 20, 100);
         session.process(b"$ ");
         let mut terminal = real(5, 20);
         terminal.process(b"a\r\nb\r\nc\r\nd\r\ne\r\nf");
@@ -300,7 +347,7 @@ mod tests {
 
     #[test]
     fn full_screen_program_with_normal_screen_behind() {
-        let mut session = Vt100::new(4, 20);
+        let mut session = Vt100::new(4, 20, 100);
         session
             .process(b"$ vim\r\n\x1b]0;vim\x07\x1b[?1049h\x1b[?1000h\x1b[2J\x1b[Htext\x1b[3;1H~");
         let mut terminal = real(4, 20);
@@ -317,6 +364,19 @@ mod tests {
 
         terminal.process(b"\x1b[?1049l");
         assert_eq!(terminal.screen().contents().trim_end(), "$ vim");
+    }
+
+    #[test]
+    fn text_and_bell() {
+        let mut session = Vt100::new(3, 20, 100);
+        session.process(b"\x1b]0;title\x07one\r\ntwo\r\nthree\r\nfour\r\nfive   ");
+        assert!(!session.take_bell(), "the end of a title is no bell");
+        assert_eq!(session.text(false), "three\nfour\nfive\n");
+        assert_eq!(session.text(true), "one\ntwo\nthree\nfour\nfive\n");
+        session.process(b"\x07");
+        assert!(session.take_bell());
+        assert!(!session.take_bell());
+        assert_eq!(Vt100::new(3, 20, 100).text(true), "");
     }
 
     #[test]

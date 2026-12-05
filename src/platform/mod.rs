@@ -6,7 +6,7 @@
 //! - `session_ids()`
 //! - `spawn_daemon(rows, cols, name, command) -> name`, `detach_from_terminal()`
 //! - `end_process(pid, force)`
-//! - `default_shell()`, `foreground_command(pty)`
+//! - `default_shell()`, `foreground_command(pty)`, `working_directory(pid)`, `busy(pty, shell)`, `run_in_shell(line, environment)`
 //! - `watch_resize(FnMut())`, `watch_terminate(FnMut())`
 //! - `enable_ansi()`, `RawMode::enable()`, `input() -> impl Read`, `clean_output(bytes)`, `listed_program(program)`
 

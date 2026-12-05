@@ -53,6 +53,77 @@ pub enum Message {
         id: String,
         fresh: bool,
     },
+    /// Question about everything `Status` does not tell. Older versions close
+    /// the connection instead of answering.
+    Inspect,
+    Details(Details),
+    /// Input from outside, without attaching.
+    Stuff(Vec<u8>),
+    /// Request for the screen as plain text, optionally with the scrollback.
+    Hardcopy {
+        scrollback: bool,
+    },
+    /// A piece of that text; `Done` follows the last one.
+    Text(Vec<u8>),
+    /// Write all further output into this file; an empty path stops that.
+    Log(String),
+    Done,
+    Failed(String),
+    /// The client wants to look on without taking over.
+    Watch,
+}
+
+/// The state of a session beyond what `Status` carries.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Details {
+    pub version: String,
+    /// Seconds since the session was started.
+    pub age: u64,
+    /// Milliseconds since the last output.
+    pub idle: u64,
+    /// Output or a bell since the last client left.
+    pub output: bool,
+    pub bell: bool,
+    pub watchers: u32,
+    /// Working directory in the foreground; empty if unknown.
+    pub directory: String,
+}
+
+impl Details {
+    fn encode(&self) -> Vec<u8> {
+        let version = self.version.as_bytes();
+        let version = &version[..version.len().min(255)];
+        [
+            &[u8::from(self.output) | u8::from(self.bell) << 1][..],
+            &self.age.to_be_bytes(),
+            &self.idle.to_be_bytes(),
+            &self.watchers.to_be_bytes(),
+            &[version.len() as u8],
+            version,
+            self.directory.as_bytes(),
+        ]
+        .concat()
+    }
+
+    fn decode(payload: &[u8]) -> Option<Self> {
+        let number = |at: usize| {
+            Some(u64::from_be_bytes(
+                payload.get(at..at + 8)?.try_into().ok()?,
+            ))
+        };
+        let flags = *payload.first()?;
+        let watchers = u32::from_be_bytes(payload.get(17..21)?.try_into().ok()?);
+        let end = 22 + usize::from(*payload.get(21)?);
+        Some(Self {
+            output: flags & 1 != 0,
+            bell: flags & 2 != 0,
+            age: number(1)?,
+            idle: number(9)?,
+            watchers,
+            version: String::from_utf8_lossy(payload.get(22..end)?).into_owned(),
+            directory: String::from_utf8_lossy(payload.get(end..)?).into_owned(),
+        })
+    }
 }
 
 fn invalid() -> io::Error {
@@ -103,6 +174,15 @@ impl Message {
             Self::Screen(bytes) => (18, bytes.clone()),
             Self::Rename(name) => (16, name.as_bytes().to_vec()),
             Self::Switch { id, fresh } => (17, [&[u8::from(*fresh)], id.as_bytes()].concat()),
+            Self::Inspect => (19, Vec::new()),
+            Self::Details(details) => (20, details.encode()),
+            Self::Stuff(bytes) => (21, bytes.clone()),
+            Self::Hardcopy { scrollback } => (22, vec![u8::from(*scrollback)]),
+            Self::Text(bytes) => (23, bytes.clone()),
+            Self::Log(path) => (24, path.as_bytes().to_vec()),
+            Self::Done => (25, Vec::new()),
+            Self::Failed(reason) => (26, reason.as_bytes().to_vec()),
+            Self::Watch => (27, Vec::new()),
         };
         let length = u32::try_from(payload.len()).map_err(|_| invalid())?;
         let mut frame = vec![kind];
@@ -177,6 +257,17 @@ impl Message {
                 fresh: byte()? != 0,
                 id: String::from_utf8_lossy(&payload[1..]).into_owned(),
             },
+            19 => Self::Inspect,
+            20 => Self::Details(Details::decode(&payload).ok_or_else(invalid)?),
+            21 => Self::Stuff(payload),
+            22 => Self::Hardcopy {
+                scrollback: byte()? != 0,
+            },
+            23 => Self::Text(payload),
+            24 => Self::Log(String::from_utf8_lossy(&payload).into_owned()),
+            25 => Self::Done,
+            26 => Self::Failed(String::from_utf8_lossy(&payload).into_owned()),
+            27 => Self::Watch,
             _ => return Err(invalid()),
         })
     }
@@ -210,6 +301,23 @@ mod tests {
                 pid: 4711,
                 command: "vim ä".into(),
             },
+            Message::Inspect,
+            Message::Details(Details {
+                version: "1.0".into(),
+                age: 5,
+                idle: 70_000,
+                output: false,
+                bell: true,
+                watchers: 2,
+                directory: "/tmp/ä b".into(),
+            }),
+            Message::Stuff(b"ls\r".to_vec()),
+            Message::Hardcopy { scrollback: true },
+            Message::Text(b"x".to_vec()),
+            Message::Log("/tmp/log".into()),
+            Message::Done,
+            Message::Failed("no".into()),
+            Message::Watch,
         ];
         let mut buffer = Vec::new();
         for message in &messages {

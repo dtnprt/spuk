@@ -31,7 +31,20 @@ impl Runtime {
     fn new(tag: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("spk-{tag}-{}", std::process::id()));
         std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        // Most tests use the keys of screen; the file also keeps the settings
+        // of whoever runs the tests out of them.
+        std::fs::write(dir.join(".spuk.conf"), "prefix = ctrl+a\n").unwrap();
         Self(dir)
+    }
+
+    /// With these settings instead, or without a file.
+    fn settings(self, text: Option<&str>) -> Self {
+        let file = self.0.join(".spuk.conf");
+        match text {
+            Some(text) => std::fs::write(file, text).unwrap(),
+            None => std::fs::remove_file(file).unwrap(),
+        }
+        self
     }
 
     fn spuk(&self, args: &[&str]) -> Terminal {
@@ -48,6 +61,8 @@ impl Runtime {
                 let mut next = || words.next().unwrap_or_default();
                 let fixed = [next(), next(), next(), next()];
                 let [number, name, pid, state] = fixed;
+                // Age, news and directory.
+                let _ = (next(), next(), next());
                 let command = words.collect::<Vec<_>>().join(" ");
                 [number, name, pid, state, command]
             })
@@ -108,6 +123,7 @@ impl Terminal {
         let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_spuk"));
         command.args(args);
         command.env("XDG_RUNTIME_DIR", runtime);
+        command.env("HOME", runtime);
         command.env("SHELL", "/bin/sh");
         command.env("PS1", "$ ");
         command.env("TERM", "xterm-256color");
@@ -835,4 +851,271 @@ fn the_keyboard_mode_is_reset_and_restored() {
     second.send("exit\r");
     second.expect("SPUK 1 mode");
     second.expect("\x1b[>5u");
+}
+
+#[test]
+fn ctrl_space_opens_the_menu_unless_set_otherwise() {
+    let runtime = Runtime::new("s").settings(None);
+    let mut terminal = runtime.spuk(&["-S", "space"]);
+    terminal.expect("$ ");
+    // Ctrl+A belongs to the shell now; Ctrl+Space a passes on the NUL byte.
+    terminal.send("stty raw -echo; echo go$((1+1)); head -c2 | od -An -tx1; stty sane\r");
+    terminal.expect("go2");
+    terminal.send("\x01");
+    terminal.send("\0");
+    terminal.expect("a\x1b[0;48;2;39;40;34m\x1b[38;2;117;113;94m Ctrl+Space");
+    terminal.send("a");
+    terminal.expect("01 00");
+    for prefix in ["\x1b[32;5u", "\x1b[27;5;32~"] {
+        terminal.send(prefix);
+        terminal.expect(" SPUK ");
+        terminal.send("q");
+        terminal.expect("\x1b[?1049l");
+    }
+    terminal.send("\0d");
+    terminal.expect("detached from session space");
+    assert_eq!(terminal.exit_code(), 0);
+
+    let runtime = runtime.settings(Some("prefix = ctrl+b\n"));
+    let mut again = runtime.spuk(&["-r", "space"]);
+    again.expect("SPUK 1 space");
+    again.send("\x02d");
+    again.expect("detached from session space");
+    assert_eq!(again.exit_code(), 0);
+
+    // A mistake is reported, and no session is left behind.
+    let runtime = runtime.settings(Some("prefix = f1\n"));
+    let mut wrong = runtime.spuk(&["-S", "never"]);
+    wrong.expect("line 1: f1 cannot be the prefix");
+    assert_eq!(wrong.exit_code(), 1);
+    assert_eq!(runtime.list(), "space\tdetached\n");
+    let mut help = runtime.spuk(&["--help"]);
+    help.expect("cannot be the prefix");
+    help.expect("Ctrl+Space");
+    assert_eq!(help.exit_code(), 0);
+    assert_eq!(runtime.spuk(&["-S", "space", "-X", "quit"]).exit_code(), 0);
+}
+
+impl Runtime {
+    /// Calls spuk like a script does: without a terminal.
+    fn call(&self, args: &[&str]) -> (i32, String, String) {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_spuk"))
+            .args(args)
+            .current_dir(&self.0)
+            .env("XDG_RUNTIME_DIR", &self.0)
+            .env("HOME", &self.0)
+            .env_remove("SPUK")
+            .env_remove("SPUK_NR")
+            .env_remove("SPUK_PID")
+            .output()
+            .unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        let code = output.status.code().unwrap_or(-1);
+        (code, text(output.stdout), text(output.stderr))
+    }
+
+    /// An order that has to work.
+    fn order(&self, session: &str, words: &[&str]) -> String {
+        let args = [&["-S", session, "-X"], words].concat();
+        let (code, out, err) = self.call(&args);
+        assert_eq!(code, 0, "{words:?}: {err}");
+        out
+    }
+
+    fn wait_for_file(&self, name: &str, wanted: &str) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let text = std::fs::read_to_string(self.0.join(name)).unwrap_or_default();
+            if text.contains(wanted) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{name} lacks {wanted:?}: {text:?}"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// A detached session running `/bin/sh`.
+fn detached(runtime: &Runtime, name: &str) {
+    let mut terminal = runtime.spuk(&["-S", name]);
+    terminal.expect("$ ");
+    assert_eq!(runtime.call(&["-d", name]).0, 0);
+    terminal.expect("detached from session");
+    assert_eq!(terminal.exit_code(), 0);
+}
+
+#[test]
+fn a_session_is_operated_from_outside() {
+    let runtime = Runtime::new("t");
+    detached(&runtime, "bot");
+
+    runtime.order("bot", &["log", "all.log"]);
+    runtime.order("bot", &["stuff", "echo sum=$((40+2))\\n"]);
+    runtime.order("bot", &["wait", "-t", "10", "text", "sum=42"]);
+    runtime.order("bot", &["wait", "-t", "10", "quiet", "1"]);
+    let screen = runtime.order("bot", &["hardcopy"]);
+    assert!(screen.contains("\nsum=42\n"), "{screen:?}");
+    runtime.wait_for_file("all.log", "sum=42");
+    runtime.order("bot", &["log", "off"]);
+
+    // Lines that left the screen only come with the scrollback.
+    runtime.order("bot", &["stuff", "seq 100; echo end$((1+1))\\n"]);
+    runtime.order("bot", &["wait", "-t", "10", "text", "end2"]);
+    assert!(!runtime.order("bot", &["hardcopy"]).contains("\n5\n"));
+    runtime.order("bot", &["hardcopy", "-h", "all.txt"]);
+    runtime.wait_for_file("all.txt", "\n5\n");
+    let log = std::fs::read_to_string(runtime.0.join("all.log")).unwrap();
+    assert!(!log.contains("end2"));
+
+    let (code, _, err) = runtime.call(&["-S", "bot", "-X", "wait", "-t", "1", "text", "never"]);
+    assert_eq!((code, err.as_str()), (1, "spuk: timed out\n"));
+
+    // The list: news since the last client, the directory, JSON.
+    let list = runtime.full_list();
+    let row: Vec<&str> = list.lines().nth(1).unwrap().split_whitespace().collect();
+    assert_eq!((row[3], row[5], row[6]), ("detached", "output", "/usr"));
+    runtime.order("bot", &["sessionname", "robot"]);
+    let json = runtime.call(&["-ls", "--json"]).1;
+    for wanted in [
+        "\"number\": 1",
+        "\"name\": \"robot\"",
+        "\"attached\": false",
+        "\"directory\": \"/usr\"",
+        "\"output\": true",
+        "\"bell\": false",
+    ] {
+        assert!(json.contains(wanted), "{wanted}: {json}");
+    }
+    assert_eq!(runtime.call(&["--names"]).1, "robot\n");
+
+    // Ctrl+C and the end.
+    runtime.order("robot", &["stuff", "sleep 100\\n"]);
+    thread::sleep(Duration::from_millis(500));
+    runtime.order("robot", &["stuff", "^Cexit\\n"]);
+    runtime.order("robot", &["wait", "-t", "10"]);
+    runtime.wait_for_list("No sessions.\n");
+    // Waiting for the end of what is gone already.
+    let (code, _, err) = runtime.call(&["-S", "robot", "-X", "wait"]);
+    assert_eq!(
+        (code, err.as_str()),
+        (0, "spuk: no session robot, nothing to wait for\n")
+    );
+    assert_eq!(runtime.call(&["-S", "robot", "-X", "hardcopy"]).0, 1);
+}
+
+#[test]
+fn watching_changes_nothing() {
+    let runtime = Runtime::new("u");
+    let mut owner = runtime.spuk(&["-S", "show"]);
+    owner.expect("$ ");
+    owner.send("echo before$((1+1))\r");
+    owner.expect("before2");
+
+    let mut watcher = runtime.spuk(&["--watch", "show"]);
+    watcher.expect("(watching)");
+    watcher.expect("before2");
+    owner.send("echo live$((2+2)); stty size\r");
+    watcher.expect("live4");
+    // What the watcher types goes nowhere.
+    watcher.send("echo intruder\r");
+    thread::sleep(Duration::from_millis(300));
+    assert!(!runtime.order("show", &["hardcopy"]).contains("intruder"));
+    assert!(
+        runtime
+            .call(&["-ls", "--json"])
+            .1
+            .contains("\"watchers\": 1")
+    );
+    watcher.send("q");
+    watcher.expect("stopped watching session show");
+    assert_eq!(watcher.exit_code(), 0);
+
+    let mut second = runtime.spuk(&["--watch"]);
+    second.expect("live4");
+    owner.send("exit\r");
+    second.expect("session show ended");
+    assert_eq!(second.exit_code(), 0);
+}
+
+#[test]
+fn the_prefix_twice_goes_back_and_forth() {
+    let runtime = Runtime::new("v");
+    let mut terminal = runtime.spuk(&["-S", "one"]);
+    terminal.expect("$ ");
+    terminal.send("\x01\x01");
+    terminal.expect("no previous session");
+    terminal.send("n");
+    terminal.expect("SPUK 2");
+    terminal.expect("$ ");
+    terminal.send("\x01");
+    terminal.expect(" SPUK ");
+    terminal.send("\x01");
+    terminal.expect("SPUK 1 one");
+    terminal.send("\x01\x01");
+    terminal.expect("SPUK 2");
+    // After another key the prefix means nothing special.
+    terminal.send("\x01\x1b[B\x01q");
+    terminal.expect("\x1b[?1049l");
+    runtime.wait_for_list("one\tdetached\n2\tattached\n");
+    // Filtering and Enter.
+    terminal.send("\x01/one\r");
+    terminal.expect("SPUK 1 one");
+    for number in ["1", "2"] {
+        runtime.order(number, &["quit"]);
+    }
+}
+
+#[test]
+fn the_user_is_notified_about_detached_sessions() {
+    let runtime = Runtime::new("w").settings(Some(
+        "prefix = ctrl+a\nscrollback = 10\nnotify_after = 1\n\
+         notify = echo \"$SPUK_EVENT $SPUK_SESSION $SPUK_NUMBER\" >> \"$HOME/events\"\n",
+    ));
+    detached(&runtime, "job");
+
+    runtime.order("job", &["stuff", "printf '\\\\a'\\n"]);
+    runtime.wait_for_file("events", "bell job 1\n");
+    assert!(runtime.full_list().contains(" bell "));
+
+    runtime.order("job", &["stuff", "sleep 2\\n"]);
+    runtime.wait_for_file("events", "finished job 1\n");
+
+    // The configured length of the scrollback.
+    runtime.order("job", &["stuff", "seq 200; echo end$((1+1))\\n"]);
+    runtime.order("job", &["wait", "-t", "10", "text", "end2"]);
+    let all = runtime.order("job", &["hardcopy", "-h"]);
+    let lines = all.lines().count();
+    assert!((30..=40).contains(&lines), "{lines}: {all:?}");
+
+    runtime.order("job", &["stuff", "exit\\n"]);
+    runtime.wait_for_file("events", "ended job 1\n");
+}
+
+#[test]
+fn completion_scripts_are_valid() {
+    let runtime = Runtime::new("x");
+    for (shell, check) in [("bash", "-n"), ("zsh", "-n"), ("fish", "--no-execute")] {
+        let (code, script, _) = runtime.call(&["--completion", shell]);
+        assert_eq!(code, 0);
+        if installed(shell) {
+            let file = runtime.0.join(shell);
+            std::fs::write(&file, script).unwrap();
+            let status = std::process::Command::new(shell)
+                .arg(check)
+                .arg(file)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{shell}");
+        }
+    }
+    assert!(
+        runtime
+            .call(&["--completion", "powershell"])
+            .1
+            .contains("Register-ArgumentCompleter")
+    );
+    assert_eq!(runtime.call(&["--completion", "tcsh"]).0, 1);
 }

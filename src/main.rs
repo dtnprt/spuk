@@ -1,7 +1,10 @@
 mod cli;
 mod client;
+mod completion;
+mod config;
 mod daemon;
 mod help;
+mod json;
 mod keyboard;
 mod keys;
 mod logo;
@@ -9,16 +12,19 @@ mod overlay;
 mod picker;
 mod platform;
 mod protocol;
+mod remote;
 mod session;
 mod statusline;
 mod terminal;
 mod theme;
 mod title;
+mod update;
+mod watch;
 
 use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 
-use help::{USAGE, VERSION, WEBSITE};
+use help::{VERSION, WEBSITE, usage};
 
 /// Prints the version and `text`, on a terminal in colour below the logo.
 /// Redirected output stays plain, and `NO_COLOR` keeps the text so. The website
@@ -51,15 +57,37 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // Read before anything happens: a mistake in the settings must not leave a
+    // session behind that nobody is attached to.
+    let prefix = || config::load().map(|config| config.prefix);
     let result = match command {
-        cli::Command::New { name, command } => client::new_session(name, &command),
-        cli::Command::Help => show(&["\n", USAGE].concat()),
+        cli::Command::New { name, command } => {
+            prefix().and_then(|prefix| client::new_session(name, &command, prefix))
+        }
+        cli::Command::Help => {
+            let prefix = prefix().unwrap_or_else(|error| {
+                eprintln!("spuk: {error:#}");
+                keys::Prefix::default()
+            });
+            show(&["\n", &usage(prefix)].concat())
+        }
         cli::Command::Version => show(""),
-        cli::Command::List => client::list(),
-        cli::Command::Resume { name, detach } => client::resume(name, detach),
-        cli::Command::ResumeOrNew { name, detach } => client::resume_or_new(&name, detach),
+        cli::Command::List { json } => client::list(json),
+        cli::Command::Resume { name, detach } => {
+            prefix().and_then(|prefix| client::resume(name, detach, prefix))
+        }
+        cli::Command::ResumeOrNew { name, detach } => {
+            prefix().and_then(|prefix| client::resume_or_new(&name, detach, prefix))
+        }
         cli::Command::Detach(name) => client::detach(&name),
-        cli::Command::Quit(name) => client::quit(&name),
+        cli::Command::Control { name, order } => remote::run(&name, order),
+        cli::Command::Watch(name) => prefix().and_then(|prefix| watch::watch(name, prefix)),
+        cli::Command::Update => update::run(),
+        cli::Command::Completion(shell) => completion::script(&shell).and_then(|script| {
+            client::show(script.as_bytes())?;
+            Ok(0)
+        }),
+        cli::Command::Names => client::names(),
         cli::Command::Daemon {
             rows,
             cols,

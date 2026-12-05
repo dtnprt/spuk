@@ -188,6 +188,33 @@ pub fn foreground_command(master: &dyn MasterPty) -> Option<(u32, String)> {
     ))
 }
 
+/// Is something else than `shell` running in the foreground of the PTY?
+pub fn busy(master: &dyn MasterPty, shell: u32) -> bool {
+    master
+        .process_group_leader()
+        .is_some_and(|pid| u32::try_from(pid) != Ok(shell))
+}
+
+/// Working directory of a process. Without `/proc` there is no answer.
+pub fn working_directory(pid: u32) -> Option<String> {
+    let path = fs::read_link(format!("/proc/{pid}/cwd")).ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+
+/// Runs a command line of the user in the shell, without waiting for it.
+pub fn run_in_shell(line: &str, environment: &[(&str, &str)]) {
+    let child = Command::new("/bin/sh")
+        .args(["-c", line])
+        .envs(environment.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    if let Ok(mut child) = child {
+        thread::spawn(move || child.wait());
+    }
+}
+
 /// The environment alone is not enough: a terminal window started from a
 /// session inherits it but does not run inside the session.
 pub fn nesting() -> Nesting {

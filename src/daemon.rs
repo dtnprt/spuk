@@ -2,6 +2,7 @@
 //! attached client.
 
 use std::ffi::OsString;
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,8 +14,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
+use crate::config::{self, Config};
+use crate::help;
 use crate::platform::{self, Claim, Stream};
-use crate::protocol::Message;
+use crate::protocol::{Details, Message};
 use crate::session::check_name;
 use crate::terminal::{Splitter, Terminal, Vt100};
 
@@ -29,7 +32,24 @@ struct Client {
     stream: Stream,
 }
 
+/// Somebody looking on.
+struct Watcher {
+    id: u64,
+    sender: SyncSender<Message>,
+    stream: Stream,
+    /// Resolves once the last message has been written.
+    done: Receiver<()>,
+}
+
 struct State {
+    watchers: Vec<Watcher>,
+    watch_count: u64,
+    /// All output goes into this file as well.
+    log: Option<File>,
+    last_output: Instant,
+    /// Output or a bell since the last client left.
+    unseen_output: bool,
+    unseen_bell: bool,
     terminal: Box<dyn Terminal>,
     client: Option<Client>,
     backlog: Vec<u8>,
@@ -51,6 +71,8 @@ struct Session {
     started_with: String,
     shell_exited: AtomicBool,
     killed: AtomicBool,
+    created: Instant,
+    config: Config,
 }
 
 fn pty_size(rows: u16, cols: u16) -> PtySize {
@@ -99,6 +121,8 @@ fn serve(claim: Claim, name: String, rows: u16, cols: u16, argv: &[OsString]) ->
         number,
         listener,
     } = claim;
+    // A mistake in the settings has been reported by the client already.
+    let config = config::load().unwrap_or_default();
     let pair = native_pty_system().openpty(pty_size(rows, cols))?;
     let shell = platform::default_shell();
     let (program, args) = argv.split_first().unwrap_or((&shell, &[]));
@@ -119,7 +143,13 @@ fn serve(claim: Claim, name: String, rows: u16, cols: u16, argv: &[OsString]) ->
         number,
         name: Mutex::new(name),
         state: Mutex::new(State {
-            terminal: Box::new(Vt100::new(rows, cols)),
+            terminal: Box::new(Vt100::new(rows, cols, config.scrollback)),
+            watchers: Vec::new(),
+            watch_count: 0,
+            log: None,
+            last_output: Instant::now(),
+            unseen_output: false,
+            unseen_bell: false,
             client: None,
             backlog: Vec::new(),
             attach_count: 0,
@@ -135,6 +165,8 @@ fn serve(claim: Claim, name: String, rows: u16, cols: u16, argv: &[OsString]) ->
             .join(" "),
         shell_exited: AtomicBool::new(false),
         killed: AtomicBool::new(false),
+        created: Instant::now(),
+        config,
     });
 
     // Only now the session is usable.
@@ -157,6 +189,11 @@ fn serve(claim: Claim, name: String, rows: u16, cols: u16, argv: &[OsString]) ->
         }
     });
 
+    if session.config.notify.is_some() {
+        let watched = Arc::clone(&session);
+        thread::spawn(move || report_finished(&watched));
+    }
+
     let code = u8::try_from(child.wait()?.exit_code()).unwrap_or(1);
     session.shell_exited.store(true, Ordering::SeqCst);
     // Background processes may keep the PTY open, so do not wait forever.
@@ -171,14 +208,23 @@ fn serve(claim: Claim, name: String, rows: u16, cols: u16, argv: &[OsString]) ->
         thread::sleep(Duration::from_millis(10));
     }
 
-    let (client, writer_done, client_gone) = {
+    let (client, writer_done, client_gone, watchers) = {
         let mut state = session.state.lock().unwrap();
         (
             state.client.take(),
             state.writer_done.take(),
             state.client_gone.take(),
+            std::mem::take(&mut state.watchers),
         )
     };
+    if client.is_none() && !session.killed.load(Ordering::SeqCst) {
+        notify(&session, "ended");
+    }
+    for watcher in watchers {
+        let _ = watcher.sender.try_send(Message::Exit(code));
+        drop(watcher.sender);
+        let _ = watcher.done.recv_timeout(Duration::from_millis(500));
+    }
     if let Some(client) = &client {
         let _ = client.sender.send(Message::Exit(code));
     }
@@ -211,7 +257,7 @@ fn forward_output(session: &Session, mut reader: Box<dyn Read + Send>) {
         }
         // State and receiver belong together: whatever a new client does not get
         // with the snapshot is sent to it afterwards.
-        let sender = {
+        let (sender, rang) = {
             let mut state = session.state.lock().unwrap();
             state.terminal.process(&bytes);
             if state.attach_count == 0 {
@@ -219,12 +265,79 @@ fn forward_output(session: &Session, mut reader: Box<dyn Read + Send>) {
                 let excess = state.backlog.len().saturating_sub(BACKLOG_LIMIT);
                 state.backlog.drain(..excess);
             }
-            state.client.as_ref().map(|client| client.sender.clone())
+            if let Some(log) = &mut state.log
+                && log.write_all(&bytes).is_err()
+            {
+                state.log = None;
+            }
+            // Whoever cannot keep up is dropped rather than holding up the rest.
+            state.watchers.retain(|watcher| {
+                let kept = watcher
+                    .sender
+                    .try_send(Message::Output(bytes.clone()))
+                    .is_ok();
+                if !kept {
+                    platform::disconnect(&watcher.stream);
+                }
+                kept
+            });
+            let bell = state.terminal.take_bell();
+            state.last_output = Instant::now();
+            let sender = state.client.as_ref().map(|client| client.sender.clone());
+            let alone = sender.is_none();
+            // One message per absence is enough.
+            let rang = alone && bell && !state.unseen_bell;
+            state.unseen_output |= alone;
+            state.unseen_bell |= alone && bell;
+            (sender, rang)
         };
+        if rang {
+            notify(session, "bell");
+        }
         // Outside the lock: a slow client only slows down the output.
         if let Some(sender) = sender {
             let _ = sender.send(Message::Output(bytes));
         }
+    }
+}
+
+/// Runs the command of the user for something that happened while nobody was
+/// attached.
+fn notify(session: &Session, event: &str) {
+    let Some(command) = &session.config.notify else {
+        return;
+    };
+    let name = session.name.lock().unwrap().clone();
+    // Not `SPUK`: the command does not run inside the session.
+    platform::run_in_shell(
+        command,
+        &[
+            ("SPUK_EVENT", event),
+            ("SPUK_SESSION", &name),
+            ("SPUK_NUMBER", &session.number.to_string()),
+        ],
+    );
+}
+
+/// Reports when something that ran for a while in the shell has finished.
+fn report_finished(session: &Session) {
+    let Some(shell) = session.shell_pid else {
+        return;
+    };
+    let worth = Duration::from_secs(session.config.notify_after);
+    let mut since = None;
+    while !session.shell_exited.load(Ordering::SeqCst) {
+        let busy = platform::busy(&**session.master.lock().unwrap(), shell);
+        if busy {
+            since.get_or_insert_with(Instant::now);
+        } else if since
+            .take()
+            .is_some_and(|start: Instant| start.elapsed() >= worth)
+            && session.state.lock().unwrap().client.is_none()
+        {
+            notify(session, "finished");
+        }
+        thread::sleep(Duration::from_millis(500));
     }
 }
 
@@ -252,6 +365,36 @@ fn handle(session: &Session, mut stream: Stream) {
             }
         }
         Ok(Message::Attach { rows, cols }) => attach(session, stream, rows, cols),
+        Ok(Message::Watch) => watch(session, stream),
+        Ok(Message::Inspect) => {
+            let _ = Message::Details(details(session)).write(&mut stream);
+        }
+        Ok(Message::Stuff(bytes)) => {
+            let reply = match type_in(session, &bytes) {
+                Ok(()) => Message::Done,
+                Err(error) => Message::Failed(error.to_string()),
+            };
+            let _ = reply.write(&mut stream);
+        }
+        Ok(Message::Hardcopy { scrollback }) => {
+            let text = session.state.lock().unwrap().terminal.text(scrollback);
+            for piece in text.as_bytes().chunks(CHUNK) {
+                if Message::Text(piece.to_vec()).write(&mut stream).is_err() {
+                    return;
+                }
+            }
+            let _ = Message::Done.write(&mut stream);
+        }
+        Ok(Message::Log(path)) => {
+            let reply = match open_log(&path) {
+                Ok(log) => {
+                    session.state.lock().unwrap().log = log;
+                    Message::Done
+                }
+                Err(error) => Message::Failed(format!("cannot write {path}: {error}")),
+            };
+            let _ = reply.write(&mut stream);
+        }
         Ok(Message::Detach) => {
             let reply = if detach(session) {
                 Message::Detached
@@ -286,6 +429,8 @@ fn attach(session: &Session, mut stream: Stream, rows: u16, cols: u16) {
             return;
         }
         state.attach_count += 1;
+        state.unseen_output = false;
+        state.unseen_bell = false;
         let id = state.attach_count;
         state.terminal.resize(rows, cols);
         // The first client gets the output unchanged, later ones a snapshot.
@@ -328,12 +473,7 @@ fn attach(session: &Session, mut stream: Stream, rows: u16, cols: u16) {
     loop {
         match Message::read(&mut stream) {
             Ok(Message::Input(bytes)) => {
-                let mut input = session.input.lock().unwrap();
-                if input
-                    .write_all(&bytes)
-                    .and_then(|()| input.flush())
-                    .is_err()
-                {
+                if type_in(session, &bytes).is_err() {
                     break;
                 }
             }
@@ -350,6 +490,83 @@ fn attach(session: &Session, mut stream: Stream, rows: u16, cols: u16) {
     let mut state = session.state.lock().unwrap();
     if state.client.as_ref().is_some_and(|client| client.id == id) {
         state.client = None;
+    }
+}
+
+/// Passes input on to the program.
+fn type_in(session: &Session, bytes: &[u8]) -> io::Result<()> {
+    let mut input = session.input.lock().unwrap();
+    input.write_all(bytes)?;
+    input.flush()
+}
+
+fn open_log(path: &str) -> io::Result<Option<File>> {
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let mut options = File::options();
+    options.append(true).create(true);
+    // What goes over a terminal is nobody else's business.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path).map(Some)
+}
+
+/// Sends a copy of the output until the other side goes away.
+fn watch(session: &Session, mut stream: Stream) {
+    let (Ok(mut output), Ok(control)) = (stream.try_clone(), stream.try_clone()) else {
+        return;
+    };
+    let (sender, messages) = mpsc::sync_channel::<Message>(256);
+    let (done, writer_done) = mpsc::channel();
+    let (id, initial) = {
+        let mut state = session.state.lock().unwrap();
+        state.watch_count += 1;
+        let id = state.watch_count;
+        let initial = state.terminal.snapshot();
+        state.watchers.push(Watcher {
+            id,
+            sender,
+            stream: control,
+            done: writer_done,
+        });
+        (id, initial)
+    };
+    thread::spawn(move || {
+        let initial = initial
+            .chunks(CHUNK)
+            .map(|chunk| Message::Output(chunk.to_vec()));
+        for message in std::iter::once(Message::Attached)
+            .chain(initial)
+            .chain(messages)
+        {
+            if message.write(&mut output).is_err() {
+                break;
+            }
+        }
+        let _ = done.send(());
+    });
+    // Whatever is sent from there is ignored: watching changes nothing.
+    while Message::read(&mut stream).is_ok() {}
+    session
+        .state
+        .lock()
+        .unwrap()
+        .watchers
+        .retain(|watcher| watcher.id != id);
+}
+
+fn details(session: &Session) -> Details {
+    let (pid, _) = current_command(session);
+    let state = session.state.lock().unwrap();
+    Details {
+        version: help::NUMBER.to_owned(),
+        age: session.created.elapsed().as_secs(),
+        idle: u64::try_from(state.last_output.elapsed().as_millis()).unwrap_or(u64::MAX),
+        output: state.unseen_output,
+        bell: state.unseen_bell,
+        watchers: u32::try_from(state.watchers.len()).unwrap_or(u32::MAX),
+        directory: platform::working_directory(pid).unwrap_or_default(),
     }
 }
 

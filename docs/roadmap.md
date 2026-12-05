@@ -12,34 +12,22 @@
 
 - [ ] Take up the status line again (code present, switched off)
 
-## Ideas
+## Done from the list of ideas
 
-Not decided yet.
+- [x] Configurable prefix key, `Ctrl+Space` by default
+- [x] Pressing the prefix key twice jumps to the previous session
+- [x] Rename from the command line, shell completion
+- [x] Filter the list in the menu by typing
+- [x] Configurable length of the scrollback
+- [x] Mark sessions with new output or a bell; notifications
+- [x] Working directory (Linux only) and age in the list; mark sessions running an older version
+- [x] `-ls --json`
+- [x] Send input from outside, wait, read the screen, log the output
+- [x] Watch a session read-only
+- [x] `spuk --update`
 
-Handling:
+## Prepared, not tried out yet
 
-- [ ] Configurable prefix key; `Ctrl+A` is "beginning of line" in the shell
-- [ ] `Ctrl+A Ctrl+A` jumps to the previous session
-- [ ] Rename from the command line, shell completion for session names
-- [ ] Filter the list in the menu by typing
-- [ ] Configurable length of the scrollback (2000 lines now)
-
-Overview:
-
-- [ ] Mark sessions with new output or a bell
-- [ ] Notify when something in a detached session has finished
-- [ ] Working directory and age in the list; mark sessions running an older version
-- [ ] `-ls` as JSON
-
-Scripting and sharing:
-
-- [ ] Send input to a session from outside (`-X stuff`, as in screen)
-- [ ] Write the output of a session into a log, or save its screen
-- [ ] Watch a session read-only from a second terminal
-
-Distribution:
-
-- [ ] `spuk --update`
-- [ ] Binaries for Linux on ARM64
-- [ ] Build releases with GitHub Actions, including the tests on Windows
-- [ ] macOS
+- [ ] Releases built by GitHub Actions: the workflows have not run yet
+- [ ] Binaries for Linux on ARM64: compiles; built and tested only by the workflows
+- [ ] macOS: compiles; never run

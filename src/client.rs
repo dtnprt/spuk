@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use crossterm::terminal;
 
-use crate::keys::{incomplete, split_prefix};
-use crate::overlay::{Outcome, Overlay, listing, table};
+use crate::keys::{Prefix, incomplete, next_key, split_prefix};
+use crate::overlay::{Outcome, Overlay, listing, overview};
 use crate::picker::pick;
 use crate::platform::{self, Nesting, Stream};
 use crate::protocol::Message;
@@ -33,13 +33,13 @@ fn child_size() -> io::Result<(u16, u16)> {
     Ok((rows, cols))
 }
 
-fn show(bytes: &[u8]) -> io::Result<()> {
+pub fn show(bytes: &[u8]) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
     stdout.write_all(bytes)?;
     stdout.flush()
 }
 
-fn require_terminal() -> Result<()> {
+pub fn require_terminal() -> Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         bail!("input and output must be a terminal");
     }
@@ -66,9 +66,9 @@ fn surrounding() -> Result<Option<String>> {
 
 /// Shows the session: by attaching from outside, by switching from inside a
 /// session.
-fn go_to(id: &str, fresh: bool) -> Result<u8> {
+fn go_to(id: &str, fresh: bool, prefix: Prefix) -> Result<u8> {
     match surrounding()? {
-        None => attach(id, fresh),
+        None => attach(id, fresh, prefix),
         Some(current) => {
             if !session::switch_client(&current, id, fresh)? {
                 println!("Nobody is attached. Session {id} is running detached.");
@@ -79,11 +79,11 @@ fn go_to(id: &str, fresh: bool) -> Result<u8> {
 }
 
 /// Starts a new session and shows it.
-pub fn new_session(name: Option<String>, command: &[OsString]) -> Result<u8> {
+pub fn new_session(name: Option<String>, command: &[OsString], prefix: Prefix) -> Result<u8> {
     require_terminal()?;
     surrounding()?;
     let id = spawn(name.as_deref(), command)?;
-    go_to(&id, true)
+    go_to(&id, true, prefix)
 }
 
 /// The sessions `wanted` may refer to: one number, or all sessions with this
@@ -101,8 +101,31 @@ fn matching(wanted: &str) -> Result<Vec<Info>> {
     Ok(sessions)
 }
 
+/// Is there any session `wanted` may refer to?
+pub fn exists(wanted: &str) -> bool {
+    matching(wanted).is_ok()
+}
+
+/// The session `wanted` means; with several the user decides.
+pub fn select(wanted: &str) -> Result<Option<Info>> {
+    choose(matching(wanted)?)
+}
+
+/// Is `id` the session this call runs in?
+pub fn is_surrounding(id: &str) -> Result<bool> {
+    Ok(surrounding()?.is_some_and(|current| current == id))
+}
+
+/// The names of all sessions, one per line, for shell completion.
+pub fn names() -> Result<u8> {
+    for session in session::all()? {
+        println!("{}", session.name);
+    }
+    Ok(0)
+}
+
 /// With several candidates the user decides.
-fn choose(mut candidates: Vec<Info>) -> Result<Option<Info>> {
+pub fn choose(mut candidates: Vec<Info>) -> Result<Option<Info>> {
     if candidates.len() < 2 {
         return Ok(candidates.pop());
     }
@@ -113,7 +136,7 @@ fn choose(mut candidates: Vec<Info>) -> Result<Option<Info>> {
 }
 
 /// Reattaches. With `take_over`, attached sessions qualify as well.
-pub fn resume(wanted: Option<String>, take_over: bool) -> Result<u8> {
+pub fn resume(wanted: Option<String>, take_over: bool, prefix: Prefix) -> Result<u8> {
     require_terminal()?;
     let current = surrounding()?;
     let mut candidates = match &wanted {
@@ -135,22 +158,22 @@ pub fn resume(wanted: Option<String>, take_over: bool) -> Result<u8> {
             None => bail!("no matching session"),
         }
     }
-    resume_one(candidates, take_over)
+    resume_one(candidates, take_over, prefix)
 }
 
-fn resume_one(candidates: Vec<Info>, take_over: bool) -> Result<u8> {
+fn resume_one(candidates: Vec<Info>, take_over: bool, prefix: Prefix) -> Result<u8> {
     let Some(target) = choose(candidates)? else {
         return Ok(1);
     };
     if take_over {
         session::detach(&target.id)?;
     }
-    go_to(&target.id, false)
+    go_to(&target.id, false, prefix)
 }
 
 /// Attaches to the session of this name or creates it. Without `take_over`,
 /// attached sessions are left alone.
-pub fn resume_or_new(name: &str, take_over: bool) -> Result<u8> {
+pub fn resume_or_new(name: &str, take_over: bool, prefix: Prefix) -> Result<u8> {
     require_terminal()?;
     let current = surrounding()?;
     let mut candidates = session::all()?;
@@ -163,9 +186,9 @@ pub fn resume_or_new(name: &str, take_over: bool) -> Result<u8> {
         candidates.retain(|s| !s.attached);
     }
     if candidates.is_empty() {
-        return new_session(Some(name.to_owned()), &[]);
+        return new_session(Some(name.to_owned()), &[], prefix);
     }
-    resume_one(candidates, take_over)
+    resume_one(candidates, take_over, prefix)
 }
 
 pub fn detach(wanted: &str) -> Result<u8> {
@@ -193,8 +216,12 @@ pub fn quit(wanted: &str) -> Result<u8> {
     Ok(0)
 }
 
-pub fn list() -> Result<u8> {
+pub fn list(json: bool) -> Result<u8> {
     let sessions = session::all()?;
+    if json {
+        show(crate::json::sessions(&sessions).as_bytes())?;
+        return Ok(0);
+    }
     if io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
         let current = match platform::nesting() {
             Nesting::Inside(id) => Some(id),
@@ -208,13 +235,7 @@ pub fn list() -> Result<u8> {
         println!("No sessions.");
         return Ok(0);
     }
-    let lines = table(
-        &sessions,
-        |s| {
-            if s.attached { "attached" } else { "detached" }
-        },
-    );
-    for line in lines {
+    for line in overview(&sessions) {
         println!("{line}");
     }
     Ok(0)
@@ -293,6 +314,9 @@ impl Drop for Link {
 /// An open overlay.
 struct Menu {
     overlay: Overlay,
+    /// No key has been pressed in it yet: the prefix key now means the previous
+    /// session.
+    fresh: bool,
     /// The session was in full screen mode: the menu is drawn over it, and the
     /// picture has to be restored afterwards.
     over_fullscreen: bool,
@@ -304,7 +328,7 @@ struct Menu {
 
 /// Pushes the previous content into the scrollback. A new session comes without
 /// a snapshot; this way its picture and the terminal match from the start.
-fn make_room() -> io::Result<()> {
+pub fn make_room() -> io::Result<()> {
     let (cols, rows) = terminal::size()?;
     let newlines = "\n".repeat(rows.into());
     show(format!("\x1b[0m\x1b[{rows};{cols}H{newlines}\x1b[H").as_bytes())
@@ -329,8 +353,10 @@ struct Client {
     killed: bool,
     /// Sessions shown before, the latest one last.
     visited: Vec<String>,
-    /// The last `Ctrl+A`, as the terminal encoded it.
-    prefix: Vec<u8>,
+    /// The key that opens the menu.
+    prefix: Prefix,
+    /// The last press of it, as the terminal encoded it.
+    pressed: Vec<u8>,
     /// Input that may be the beginning of an encoded key, and until when to
     /// wait for the rest.
     pending: Option<(Vec<u8>, Instant)>,
@@ -380,6 +406,7 @@ impl Client {
     fn open_menu(&mut self) -> Result<()> {
         let over_fullscreen = self.modes.fullscreen();
         let mut overlay = Overlay::new(session::all()?, &self.link.info.id);
+        overlay.prefix = self.prefix;
         if self.link.info.outdated {
             overlay.message = "This session runs an older version.".to_owned();
         }
@@ -388,6 +415,7 @@ impl Client {
         }
         self.menu = Some(Menu {
             overlay,
+            fresh: true,
             over_fullscreen,
             held: Vec::new(),
             background: Vec::new(),
@@ -536,7 +564,7 @@ impl Client {
             Outcome::Close => return Ok(self.close_menu()?),
             Outcome::SendPrefix => {
                 self.close_menu()?;
-                self.link.send(Message::Input(self.prefix.clone()));
+                self.link.send(Message::Input(self.pressed.clone()));
                 return Ok(());
             }
             Outcome::Detach => {
@@ -602,7 +630,7 @@ impl Client {
 
     fn keys(&mut self, mut bytes: &[u8]) -> Result<()> {
         if self.menu.is_none() {
-            let split = split_prefix(bytes);
+            let split = split_prefix(bytes, self.prefix);
             let forward = split.as_ref().map_or(bytes, |split| split.before);
             if !forward.is_empty() {
                 self.link.send(Message::Input(forward.to_vec()));
@@ -610,9 +638,19 @@ impl Client {
             let Some(split) = split else {
                 return Ok(());
             };
-            self.prefix = split.prefix.to_vec();
+            self.pressed = split.prefix.to_vec();
             self.open_menu()?;
             bytes = split.after;
+        }
+        if let Some(menu) = self.menu.as_mut().filter(|menu| menu.fresh) {
+            let again =
+                split_prefix(bytes, self.prefix).is_some_and(|s| next_key(s.before).is_none());
+            if again {
+                menu.fresh = false;
+                return self.previous_session();
+            }
+            // Released keys are no key.
+            menu.fresh = next_key(bytes).is_none();
         }
         let outcome = self
             .menu
@@ -620,6 +658,26 @@ impl Client {
             .and_then(|menu| menu.overlay.input(bytes));
         if let Some(outcome) = outcome {
             self.act(outcome)?;
+        }
+        Ok(self.draw_menu()?)
+    }
+
+    /// Back to the session shown before this one.
+    fn previous_session(&mut self) -> Result<()> {
+        let sessions = session::all()?;
+        let previous = self
+            .visited
+            .iter()
+            .rev()
+            .find(|id| sessions.iter().any(|s| &s.id == *id))
+            .cloned();
+        match previous {
+            Some(id) => self.act(Outcome::Switch(id))?,
+            None => {
+                if let Some(menu) = &mut self.menu {
+                    menu.overlay.message = "There is no previous session.".to_owned();
+                }
+            }
         }
         Ok(self.draw_menu()?)
     }
@@ -673,7 +731,7 @@ impl Client {
     }
 }
 
-fn attach(id: &str, fresh: bool) -> Result<u8> {
+fn attach(id: &str, fresh: bool, prefix: Prefix) -> Result<u8> {
     let (events, receiver) = mpsc::sync_channel(64);
     let link = Link::open(id, 0, &events)?;
     let raw = platform::RawMode::enable()?;
@@ -715,7 +773,8 @@ fn attach(id: &str, fresh: bool) -> Result<u8> {
         konsole: std::env::var_os("KONSOLE_VERSION").is_some(),
         killed: false,
         visited: Vec::new(),
-        prefix: Vec::new(),
+        prefix,
+        pressed: Vec::new(),
         pending: None,
     };
     show(&Title::start(client.konsole))?;

@@ -45,6 +45,7 @@ impl Runtime {
         let output = std::process::Command::new(SPUK)
             .args(args)
             .env("LOCALAPPDATA", &self.0)
+            .env("USERPROFILE", &self.0)
             .env_remove("SPUK")
             .env_remove("SPUK_NR")
             .env_remove("SPUK_PID")
@@ -101,6 +102,8 @@ impl Terminal {
         let mut command = CommandBuilder::new(SPUK);
         command.args(args);
         command.env("LOCALAPPDATA", runtime);
+        // No settings of whoever runs the tests.
+        command.env("USERPROFILE", runtime);
         // The tests may run inside a spuk session themselves.
         for name in ["SPUK", "SPUK_NR", "SPUK_PID"] {
             command.env_remove(name);
@@ -194,7 +197,7 @@ fn session_survives_detach_and_reattach() {
     first.send("echo value=%X% nr=%SPUK_NR%\r");
     first.wait_text("value=42 nr=1");
 
-    first.send("\x01d");
+    first.send("\0d");
     first.wait_text("detached from session build");
     assert_eq!(first.exit_code(), 0);
     runtime.wait_for_list("build\tdetached\n");
@@ -206,7 +209,7 @@ fn session_survives_detach_and_reattach() {
     runtime.wait_for_list("build\tattached\n");
 
     // The menu opens and closes again, with the picture behind it.
-    second.send("\x01");
+    second.send("\0");
     second.wait_text("1-9,0 switch");
     second.send("\x1b");
     second.wait_screen("menu closes", |s| {
@@ -235,13 +238,13 @@ fn switching_instead_of_nesting_and_killing() {
     terminal.wait_text("in-1");
     runtime.wait_for_list("outer\tdetached\ninner\tattached\n");
 
-    terminal.send("\x011");
+    terminal.send("\x001");
     runtime.wait_for_list("outer\tattached\ninner\tdetached\n");
-    terminal.send("\x012");
+    terminal.send("\x002");
     runtime.wait_for_list("outer\tdetached\ninner\tattached\n");
 
     // Killing from the menu: confirm, then back to the previous session.
-    terminal.send("\x01k");
+    terminal.send("\0k");
     terminal.wait_text("Kill session");
     terminal.send("y");
     runtime.wait_for_list("outer\tattached\n");
@@ -279,7 +282,7 @@ fn the_list_shows_programs_without_their_path() {
     let command = |name: &str| {
         let line = list.lines().find(|line| line.contains(name)).unwrap();
         line.split_whitespace()
-            .skip(4)
+            .skip(7)
             .collect::<Vec<_>>()
             .join(" ")
     };
@@ -336,4 +339,48 @@ fn exit_code_and_closed_terminal() {
     closed.child.kill().unwrap();
     drop(closed);
     runtime.wait_for_list("kept\tdetached\n");
+}
+
+#[test]
+fn a_session_is_operated_from_outside_and_watched() {
+    let runtime = Runtime::new("g");
+    // `cmd` as the shell, and a note about finished commands.
+    std::fs::write(
+        runtime.0.join(".spuk.conf"),
+        "notify_after = 1\nnotify = echo %SPUK_EVENT% %SPUK_SESSION%>>\"%USERPROFILE%\\events\"\n",
+    )
+    .unwrap();
+    let mut owner = runtime.spuk(&["-S", "bot", "cmd.exe"]);
+    owner.wait_text(">");
+    let mut watcher = runtime.spuk(&["--watch", "bot"]);
+    watcher.wait_text(">");
+
+    let order = |words: &[&str]| runtime.run(&[&["-S", "bot", "-X"], words].concat());
+    assert_eq!(order(&["stuff", "set /a 40+2\\n"]), "");
+    assert_eq!(order(&["wait", "-t", "15", "text", "42"]), "");
+    watcher.wait_text("42");
+    let screen = order(&["hardcopy"]);
+    assert!(screen.contains("42"), "{screen}");
+    watcher.send("q");
+    watcher.wait_text("stopped watching session bot");
+    assert_eq!(watcher.exit_code(), 0);
+
+    // Something running for a while ends while nobody is attached.
+    assert!(runtime.run(&["-d", "bot"]).contains("detached"));
+    assert_eq!(owner.exit_code(), 0);
+    assert_eq!(order(&["stuff", "ping -n 4 127.0.0.1 >nul\\n"]), "");
+    let events = runtime.0.join("events");
+    let deadline = Instant::now() + PATIENCE;
+    while !std::fs::read_to_string(&events)
+        .unwrap_or_default()
+        .contains("finished bot")
+    {
+        assert!(Instant::now() < deadline, "no notification");
+        thread::sleep(Duration::from_millis(200));
+    }
+
+    let list = runtime.run(&["-ls", "--json"]);
+    assert!(list.contains("\"name\": \"bot\""), "{list}");
+    assert_eq!(order(&["stuff", "exit\\n"]), "");
+    assert_eq!(order(&["wait", "-t", "15"]), "");
 }

@@ -8,7 +8,7 @@
 | `spuk -S name` | new named session |
 | `spuk command [arguments]` | new session running this command, named after the program (`vim`) |
 | `spuk -S name command [arguments]` | the same with a name of your own |
-| `spuk -ls` | list sessions: number, name, PID, state and command |
+| `spuk -ls` | list sessions |
 | `spuk -r [name]` | reattach; if several detached sessions match, you get a menu |
 | `spuk -d -r name` | detach elsewhere and attach here |
 | `spuk -R name` | attach to a detached session of this name, or create one |
@@ -17,14 +17,19 @@
 | `spuk -S name -X quit` | kill a session |
 | `spuk -h`, `spuk --help` | show the logo and the help, in colour on a terminal |
 | `spuk -v`, `spuk --version` | show the logo and the version; redirected, just the text |
+| `spuk -ls --json` | the list for programs |
+| `spuk --watch [name]` | look on without taking over; `q` or `Ctrl+C` stops |
+| `spuk --update` | install the newest release in the place of this one |
+| `spuk --completion shell` | completion for `bash`, `zsh`, `fish` or `powershell` |
 
 ## List
 
-     NR  NAME      PID  STATE      COMMAND
-      1  1       41200  detached   zsh
-      2  vim     41388  attached   vim /tmp/foo
+     NR  NAME      PID  STATE      AGE  NEWS    DIRECTORY  COMMAND
+      1  1       41200  detached    2h  bell    ~/notes    zsh
+      2  vim     41388  attached    5m  -       ~          vim /tmp/foo
 
 - **NR:** every session gets the smallest free number, starting at 1, and keeps it. It can be used instead of the name with `-r`, `-d` and `-S … -X quit`.
+- **AGE, NEWS, DIRECTORY:** how long the session exists; `bell` or `output` if something happened while nobody was attached, `old` for a session still running an older version; the working directory (not on Windows).
 - **PID and COMMAND:** the foreground process of the session, the command cut to 50 characters. On Windows it is the program the session was started with, shown without its path.
 
 On a terminal the list appears in a box with the Monokai colours on the background of your terminal, and the session you call it from is marked `current`. Redirected output, or with `NO_COLOR` set, it is the plain table shown above.
@@ -35,22 +40,24 @@ The session ends with the command. The command is started directly, not through 
 
 ## Keys inside a session
 
-`Ctrl+A` opens the overlay. It shows the sessions and everything you can do, and works entirely with the arrow keys. The session stays visible behind it, but stands still until the menu is closed.
+`Ctrl+Space` opens the overlay. It shows the sessions and everything you can do, and works entirely with the arrow keys. The session stays visible behind it, but stands still until the menu is closed.
 
     ╭ SPUK ───────────────────────────────────────────────╮
     │   NR  NAME  STATE      COMMAND                      │
     │    1  1     detached   zsh                          │
     │ ▸  2  vim    current   vim /tmp/foo                 │
     │    +  new session                                   │
-    │                                                     │
+    │   ~/notes · started 5m ago                          │
     │  Back    Detach    Rename    Kill                   │
     ├─────────────────────────────────────────────────────┤
     │ ↑↓ session   ←→ action   Enter OK   Esc/q back      │
-    │ 1-9,0 switch   n new                                │
-    │  current: vim  d detach   k kill   a Ctrl+A         │
+    │ 1-9,0 switch   n new   / filter                     │
+    │  current: vim  d detach   k kill   a Ctrl+Space     │
     ╰─────────────────────────────────────────────────────╯
 
 The session the menu was opened in carries a green `current` label. The keys in the last line, which starts with the same label, always mean that session, whatever is selected in the list.
+
+Detached sessions in which something happened since the last visit show `bell !` or `output *`; `old` marks sessions still running an older version of spuk. Below the list stand directory and age of the selected session.
 
 The overlay and the selection menu use the Monokai colour scheme, so the terminal needs to support 24 bit colours.
 
@@ -61,19 +68,80 @@ The overlay and the selection menu use the Monokai colour scheme, so the termina
 | `Enter` | run the action |
 | `Esc` | back |
 | `q` | close the overlay (except while entering a name) |
-| `1` to `9`, `0` | switch to session 1 to 9 or 10, for example `Ctrl+A`, `3` |
+| `/` | filter the list by number, name, command or directory; `Enter` switches |
+| `Ctrl+Space` again | switch to the session shown before |
+| `1` to `9`, `0` | switch to session 1 to 9 or 10, for example `Ctrl+Space`, `3` |
 | `d` or `Ctrl+D` | detach the current session |
 | `k` or `Ctrl+K` | kill the current session (asks first) |
 | `n` or `Ctrl+N` | open a new unnamed session and switch to it; the list entry *new session* asks for a name instead |
-| `a` | send `Ctrl+A` to the shell |
+| `a` | send `Ctrl+Space` to the shell |
 
-So the familiar sequences such as `Ctrl+A`, `d` keep working. When asked about killing, *No* is preselected and `y` confirms directly. Closing the terminal window only detaches. Programs may switch the terminal to the kitty keyboard protocol or to `modifyOtherKeys`; spuk understands the keys in these encodings too, takes the modes back on detach and switches them on again on reattach.
+With `prefix = ctrl+a` in the [settings](#settings) the familiar sequences of screen such as `Ctrl+A`, `d` work. When asked about killing, *No* is preselected and `y` confirms directly. Closing the terminal window only detaches. Programs may switch the terminal to the kitty keyboard protocol or to `modifyOtherKeys`; spuk understands the keys in these encodings too, takes the modes back on detach and switches them on again on reattach.
 
 ## From inside a session
 
 Sessions are never nested. If you call `spuk`, `spuk command`, `-S`, `-r` or `-R` inside a session, the new session is created next to it and the terminal switches over. When a session you switched to ends, you return to the previous one.
 
 spuk detects this from the environment variables and from the call being a descendant of the session. A terminal window started from a session therefore does not count.
+
+## Settings
+
+spuk reads `~/.spuk.conf`, on Windows `%USERPROFILE%\.spuk.conf`. The file is optional; it holds lines of `name = value`, and lines starting with `#` are comments.
+
+| Setting | Values | Default |
+|---|---|---|
+| `prefix` | `ctrl+space`, `ctrl+a` to `ctrl+z` except `h`, `i`, `j` and `m`, `ctrl+\`, `ctrl+]` | `ctrl+space` |
+| `scrollback` | lines, up to 100000 | `2000` |
+| `notify` | a command line, see [Notifications](#notifications) | none |
+| `notify_after` | seconds | `10` |
+
+```
+# the key of GNU screen
+prefix = ctrl+a
+```
+
+It counts for the machine spuk runs on. The prefix key is read when attaching, the other settings when a session starts. With a mistake in the file spuk says so and does not start or attach a session.
+
+## Operating a session from outside
+
+`spuk -S name -X order` works without attaching, also from scripts; with a number or name shared by several sessions, a script has to use the number.
+
+| Order | Effect |
+|---|---|
+| `stuff text` | type the text. `\n` or `\r` is `Enter`, `\t` tab, `\e` escape, `\xHH` a byte, `^C` `Ctrl+C`; `\\` and `\^` mean the characters themselves |
+| `hardcopy [-h] [file]` | print the screen or write it into a file, `-h` with the scrollback |
+| `wait [-t seconds] [end]` | wait until the session ends; one that does not exist (any more) counts as ended, with a note |
+| `wait [-t seconds] text string` | wait until the text is on the screen or in the scrollback |
+| `wait [-t seconds] quiet seconds` | wait until there has been no output for that long |
+| `sessionname new` | rename |
+| `log file` / `log off` | append all further output to the file, as the program writes it |
+| `detach`, `quit` | detach, end |
+
+When the time of `-t` runs out, `wait` ends with status 1. `wait text` also finds text that was there before, including the echo of what has just been typed, so wait for something only the result contains:
+
+```sh
+spuk -S build -X stuff 'make && echo build-$((1+1))-done\n'
+spuk -S build -X wait -t 600 text build-2-done
+spuk -S build -X hardcopy -h build.txt
+```
+
+Some programs treat text arriving at once as pasted, where `\n` only starts a new line; send `Enter` on its own then, with a second `stuff '\n'`.
+
+## Notifications
+
+`notify` names a command spuk runs in the shell (on Windows in `cmd`) when a session nobody is attached to needs attention:
+
+| `SPUK_EVENT` | When |
+|---|---|
+| `bell` | the program rang the bell, once until somebody looks |
+| `finished` | something that ran in the shell for at least `notify_after` seconds has ended |
+| `ended` | the session ended by itself |
+
+`SPUK_SESSION` and `SPUK_NUMBER` name the session. For example on a Linux desktop:
+
+```
+notify = notify-send "spuk: $SPUK_SESSION" "$SPUK_EVENT"
+```
 
 ## When logging in via SSH
 

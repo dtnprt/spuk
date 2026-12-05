@@ -68,20 +68,29 @@ cargo install --git https://github.com/dtnprt/spuk
 | `spuk -R name` | attach, or create (`-d -R` takes over) |
 | `spuk -d name` | detach from outside |
 | `spuk -S name -X quit` | end a session |
+| `spuk -S name -X stuff 'ls\n'` | type into a session from outside |
+| `spuk -S name -X hardcopy` | print its screen |
+| `spuk -S name -X wait text done` | wait for something to appear |
+| `spuk --watch name` | look on without taking over |
+| `spuk --update` | install the newest release |
 | `spuk -h`, `spuk --help` | show the help |
 | `spuk -v`, `spuk --version` | show the version |
 
 ## Keys inside a session
 
-`Ctrl+A` opens the menu, which works with the arrow keys, `Enter` and `Esc`; `q` closes it.
+`Ctrl+Space` opens the menu, which works with the arrow keys, `Enter` and `Esc`; `q` closes it.
 
-| Key after `Ctrl+A` | Effect |
+| Key after `Ctrl+Space` | Effect |
 |---|---|
 | `d` | detach |
 | `k` | kill the session (asks first) |
 | `n` | open a new session |
-| `a` | send `Ctrl+A` to the shell |
+| `a` | send `Ctrl+Space` to the shell |
 | `1` to `9`, `0` | switch to session 1 to 9 or 10 |
+| `/` | filter the list |
+| `Ctrl+Space` | switch to the previous session |
+
+More orders for scripts, notifications and further settings are in [Usage](docs/usage.md#operating-a-session-from-outside). Another key can be set in `~/.spuk.conf`, for example the one of screen with `prefix = ctrl+a`, see [Usage](docs/usage.md#settings).
 
 For more, for example starting spuk automatically when logging in via SSH, see [Usage](docs/usage.md#when-logging-in-via-ssh).
 

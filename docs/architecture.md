@@ -3,7 +3,7 @@
 ## Processes
 
 - **Daemon (one per session):** holds PTY and shell, keeps track of the terminal state and listens on a Unix socket (on Windows too).
-- **Client:** puts the terminal into raw mode, passes input and output through and watches for `Ctrl+A`. The overlay runs in the client; switching sessions is a reconnect.
+- **Client:** puts the terminal into raw mode, passes input and output through and watches for the prefix key. The overlay runs in the client; switching sessions is a reconnect.
 
 ## Sockets
 
@@ -48,6 +48,12 @@ Platform specifics are separated from the start. Outside `platform/` there is no
       client.rs       input and output
       keys.rs         keys, also in extended encodings
       keyboard.rs     keyboard modes of a session
+      config.rs       ~/.spuk.conf
+      remote.rs       the orders of -X
+      watch.rs        looking on
+      update.rs       --update
+      completion.rs   completion scripts
+      json.rs         -ls --json
       help.rs         texts of --help and --version
       logo.rs         logo for --help and --version
       session.rs      querying sessions and giving them orders
@@ -76,6 +82,14 @@ Platform specifics are separated from the start. Outside `platform/` there is no
 
 The picture of the session stays visible behind the menu; the daemon delivers it as `Screen` in reply to `Redraw`. If the session is on the normal screen, spuk draws picture and menu on the alternate one, and the terminal restores everything by itself afterwards. If it is in full screen mode, spuk draws over it and fetches the picture again afterwards. Output is held back in the meantime.
 
+## Versions
+
+Daemons keep running the version they were started with. Therefore the layout of existing messages stays as it is; new questions are new messages, which older daemons answer by closing the connection.
+
+## Releases
+
+`.github/workflows/release.yml` builds and publishes a release for a tag `v<version>`, with `packaging/release/archive.sh`.
+
 ## Keyboard modes
 
-The screen library does not know the kitty keyboard protocol and `modifyOtherKeys`. `keyboard.rs` follows them in the output: the daemon to switch them on again with the snapshot, the client to take them back on detach and when switching. The client recognises `Ctrl+A` as the byte `0x01`, as `CSI 97;5u` and as `CSI 27;5;97~`, and `Ctrl+A`, `a` passes on exactly what had arrived. The beginning of a sequence waits up to 100 ms for its rest.
+The screen library does not know the kitty keyboard protocol and `modifyOtherKeys`. `keyboard.rs` follows them in the output: the daemon to switch them on again with the snapshot, the client to take them back on detach and when switching. The client recognises the prefix key as its control byte (`0x00` for `Ctrl+Space`), as `CSI 32;5u` and as `CSI 27;5;32~`, and the prefix followed by `a` passes on exactly what had arrived. The beginning of a sequence waits up to 100 ms for its rest.

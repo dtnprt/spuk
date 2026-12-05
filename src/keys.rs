@@ -1,10 +1,55 @@
-//! Keys: finding `Ctrl+A` in the input and reading input for the overlay.
+//! Keys: finding the prefix key in the input and reading input for the overlay.
 //!
 //! Programs may switch the terminal to the kitty keyboard protocol or to
 //! `modifyOtherKeys` of xterm. Keys then arrive as escape sequences, which are
 //! understood here as well.
 
-const PREFIX: u8 = 0x01;
+/// The key that opens the menu: `Ctrl` with a character.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Prefix {
+    /// What a terminal sends without an extended keyboard protocol.
+    byte: u8,
+    /// The character, as the extended protocols report it.
+    code: u8,
+}
+
+impl Default for Prefix {
+    /// `Ctrl+Space`.
+    fn default() -> Self {
+        Self {
+            byte: 0,
+            code: b' ',
+        }
+    }
+}
+
+impl Prefix {
+    /// Reads `ctrl+space`, `ctrl+a` and the like. Combinations that terminals
+    /// send as `Backspace`, `Tab`, `Enter` or `Esc` are refused.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.to_ascii_lowercase();
+        let key = text.strip_prefix("ctrl+")?;
+        if key == "space" {
+            return Some(Self::default());
+        }
+        let &[code] = key.as_bytes() else {
+            return None;
+        };
+        let allowed = matches!(code, b'a'..=b'z' | b'\\' | b']')
+            && !matches!(code, b'h' | b'i' | b'j' | b'm');
+        allowed.then_some(Self {
+            byte: code & 0x1f,
+            code,
+        })
+    }
+
+    pub fn name(self) -> String {
+        match self.code {
+            b' ' => "Ctrl+Space".to_owned(),
+            code => format!("Ctrl+{}", char::from(code.to_ascii_uppercase())),
+        }
+    }
+}
 
 /// Incomplete sequences longer than this are no keys.
 const MAX_SEQUENCE: usize = 40;
@@ -74,13 +119,13 @@ fn encoded(parameters: &[u8], last: u8) -> Option<Encoded> {
 }
 
 impl Encoded {
-    fn is_prefix(&self) -> bool {
-        let a = u32::from(b'a');
+    fn is(&self, prefix: Prefix) -> bool {
+        let wanted = u32::from(prefix.code);
         // With a non-Latin layout, `Ctrl` goes by the place of the key.
-        let is_a = self.code == a
-            || self.code == u32::from(b'A')
-            || (self.code > 127 && self.base == Some(a));
-        !self.released && self.modifiers == CTRL && is_a
+        let same = self.code == wanted
+            || self.code == u32::from(prefix.code.to_ascii_uppercase())
+            || (self.code > 127 && self.base == Some(wanted));
+        !self.released && self.modifiers == CTRL && same
     }
 
     fn key(&self) -> Option<Key> {
@@ -129,29 +174,29 @@ fn control(bytes: &[u8]) -> Option<(&[u8], u8, usize)> {
         .then(|| (&tail[..end], tail[end], end + 3))
 }
 
-/// The length of the `Ctrl+A` that `bytes` start with.
-fn prefix_length(bytes: &[u8]) -> Option<usize> {
-    if bytes.first() == Some(&PREFIX) {
+/// The length of the prefix key that `bytes` start with.
+fn prefix_length(bytes: &[u8], prefix: Prefix) -> Option<usize> {
+    if bytes.first() == Some(&prefix.byte) {
         return Some(1);
     }
     let (parameters, last, length) = control(bytes)?;
-    encoded(parameters, last)?.is_prefix().then_some(length)
+    encoded(parameters, last)?.is(prefix).then_some(length)
 }
 
-/// The input split at a `Ctrl+A`.
+/// The input split at the prefix key.
 #[derive(Debug, PartialEq)]
 pub struct Split<'a> {
     pub before: &'a [u8],
-    /// `Ctrl+A` as it arrived, which is how the program in the session expects
+    /// The key as it arrived, which is how the program in the session expects
     /// it.
     pub prefix: &'a [u8],
     pub after: &'a [u8],
 }
 
-/// Splits the input at the first `Ctrl+A`.
-pub fn split_prefix(bytes: &[u8]) -> Option<Split<'_>> {
+/// Splits the input at the first prefix key.
+pub fn split_prefix(bytes: &[u8], prefix: Prefix) -> Option<Split<'_>> {
     (0..bytes.len()).find_map(|at| {
-        let end = at + prefix_length(&bytes[at..])?;
+        let end = at + prefix_length(&bytes[at..], prefix)?;
         Some(Split {
             before: &bytes[..at],
             prefix: &bytes[at..end],
@@ -275,6 +320,10 @@ pub fn next_key(mut bytes: &[u8]) -> Option<(Key, &[u8])> {
 mod tests {
     use super::*;
 
+    fn ctrl_a() -> Prefix {
+        Prefix::parse("ctrl+a").unwrap()
+    }
+
     fn all(mut bytes: &[u8]) -> Vec<Key> {
         let mut keys = Vec::new();
         while let Some((key, rest)) = next_key(bytes) {
@@ -294,8 +343,11 @@ mod tests {
 
     #[test]
     fn prefix_splits_the_input() {
-        assert_eq!(split_prefix(b"ls"), None);
-        assert_eq!(split_prefix(b"x\x01d"), split(b"x", b"\x01", b"d"));
+        assert_eq!(split_prefix(b"ls", ctrl_a()), None);
+        assert_eq!(
+            split_prefix(b"x\x01d", ctrl_a()),
+            split(b"x", b"\x01", b"d")
+        );
         for prefix in [
             "\x1b[97;5u",
             "\x1b[97;69u",
@@ -310,7 +362,11 @@ mod tests {
         ] {
             let input = format!("x\x1b[A{prefix}d");
             let expected = split(b"x\x1b[A", prefix.as_bytes(), b"d");
-            assert_eq!(split_prefix(input.as_bytes()), expected, "{prefix:?}");
+            assert_eq!(
+                split_prefix(input.as_bytes(), ctrl_a()),
+                expected,
+                "{prefix:?}"
+            );
         }
         // Released, other modifiers, other keys.
         for other in [
@@ -326,7 +382,24 @@ mod tests {
             "\x1b[>5u",
             "\x1b[97;5",
         ] {
-            assert_eq!(split_prefix(other.as_bytes()), None, "{other:?}");
+            assert_eq!(split_prefix(other.as_bytes(), ctrl_a()), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn ctrl_space_is_the_default() {
+        let space = Prefix::default();
+        for prefix in ["\0", "\x1b[32;5u", "\x1b[32;133u", "\x1b[27;5;32~"] {
+            let input = format!("x\x01{prefix}d");
+            let expected = split(b"x\x01", prefix.as_bytes(), b"d");
+            assert_eq!(
+                split_prefix(input.as_bytes(), space),
+                expected,
+                "{prefix:?}"
+            );
+        }
+        for other in [" ", "\x01", "\x1b[32u", "\x1b[32;2u", "\x1b[32;5:3u"] {
+            assert_eq!(split_prefix(other.as_bytes(), space), None, "{other:?}");
         }
     }
 
