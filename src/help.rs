@@ -58,7 +58,9 @@ pub fn usage(prefix: Prefix) -> String {
         text.push_str(&format!("  {:<24}{effect}\n", format!("{name}{key}")));
     }
     let twice = format!("{name} {name}");
-    text.push_str(&format!("  {twice:<24}next session while the menu is open\n"));
+    text.push_str(&format!(
+        "  {twice:<24}next session while the menu is open\n"
+    ));
     text.push_str("\nSettings in ~/.spuk.conf:\n");
     for (setting, effect) in [
         ("prefix = ctrl+a", "the key instead of Ctrl+Space"),
