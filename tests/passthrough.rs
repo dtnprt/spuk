@@ -244,6 +244,36 @@ fn a_terminal_without_a_size_gets_the_usual_one() {
 }
 
 #[test]
+fn the_menu_goes_through_the_sessions_and_stays() {
+    let runtime = Runtime::new("z1");
+    let mut other = runtime.spuk(&["-S", "target"]);
+    other.expect("$ ");
+    other.send("echo here-is-$((40+2))\r");
+    other.expect("here-is-42");
+    other.send("\x01d");
+    other.expect("detached");
+
+    let mut terminal = runtime.spuk(&["-S", "start"]);
+    terminal.expect("$ ");
+    terminal.send("\x01");
+    terminal.expect("Detach");
+    // Ctrl+Down: the next session, its screen shows through, the menu stays.
+    terminal.send("\x1b[1;5B");
+    terminal.expect("SPUK 1 target");
+    terminal.expect("here-is-42");
+    runtime.wait_for_list("target\tattached\nstart\tdetached\n");
+    // The prefix key goes on, Ctrl+Up goes back.
+    terminal.send("\x01");
+    terminal.expect("SPUK 2 start");
+    runtime.wait_for_list("target\tdetached\nstart\tattached\n");
+    terminal.send("\x1b[1;5A");
+    terminal.expect("SPUK 1 target");
+    terminal.send("\x1b");
+    terminal.expect("\x1b[?1049l");
+    runtime.wait_for_list("target\tattached\nstart\tdetached\n");
+}
+
+#[test]
 fn session_survives_the_terminal() {
     let runtime = Runtime::new("b");
     let mut first = runtime.spuk(&[]);

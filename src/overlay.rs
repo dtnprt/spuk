@@ -19,6 +19,8 @@ pub enum Outcome {
     New(Option<String>),
     /// Write the scrollback of this session into the file.
     Save(String, String),
+    /// Go to this session and keep the menu open.
+    Peek(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -85,6 +87,36 @@ impl Overlay {
             action: 0,
             view: View::List,
             message: String::new(),
+        }
+    }
+
+    /// The session behind the menu has changed.
+    pub fn set_current(&mut self, id: &str) {
+        self.current = id.to_owned();
+        if let Some(at) = self.sessions.iter().position(|s| s.id == id) {
+            self.selected = at;
+        }
+        self.action = 0;
+    }
+
+    /// Goes to the next or previous session and keeps the menu open. Sessions
+    /// that another terminal shows are skipped.
+    pub fn neighbour(&mut self, back: bool) -> Option<Outcome> {
+        if !matches!(self.view, View::List) {
+            return None;
+        }
+        let count = self.sessions.len();
+        let at = self.sessions.iter().position(|s| s.id == self.current)?;
+        let found = (1..count)
+            .map(|step| (at + if back { count - step } else { step }) % count)
+            .map(|i| &self.sessions[i])
+            .find(|s| !s.attached);
+        match found {
+            Some(session) => Some(Outcome::Peek(session.id.clone())),
+            None => {
+                self.message = "There is no other session.".to_owned();
+                None
+            }
         }
     }
 
@@ -257,6 +289,7 @@ impl Overlay {
                 self.selected = (self.selected + step) % entries;
                 self.action = 0;
             }
+            Key::CtrlUp | Key::CtrlDown => return self.neighbour(key == Key::CtrlUp),
             Key::Left => self.action = self.action.saturating_sub(1),
             Key::Right => {
                 self.action = (self.action + 1).min(self.actions().len().saturating_sub(1));

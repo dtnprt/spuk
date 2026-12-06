@@ -56,6 +56,8 @@ The session ends with the command. The command is started directly, not through 
     │ d detach   k kill   s save   n new   / filter   1-9,0 switch   │
     ╰────────────────────────────────────────────────────────────────╯
 
+`Ctrl+Space` again in the menu, or `Ctrl+↓`, goes on to the next session, `Ctrl+↑` to the previous one. The menu stays open over the session, so its screen shows through; `Esc` closes the menu there. Sessions that another terminal shows are skipped. (Pressed twice at once, `Ctrl+Space` still jumps to the previous session.)
+
 The menu opens with the session it was opened in selected, which carries a green `current` label. The keys `d`, `k` and `s` always mean that session, whatever is selected in the list.
 
 Detached sessions in which something happened since the last visit are marked: a `!` in front of those that rang, `output *` for new output; `old` marks sessions still running an older version of spuk. Below the list stand directory and age of the selected session.

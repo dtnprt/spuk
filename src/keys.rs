@@ -234,6 +234,9 @@ pub fn incomplete(bytes: &[u8], escape_encoded: bool) -> usize {
 pub enum Key {
     Up,
     Down,
+    /// `Ctrl` with the arrow.
+    CtrlUp,
+    CtrlDown,
     Left,
     Right,
     Enter,
@@ -241,6 +244,16 @@ pub enum Key {
     Backspace,
     Ctrl(char),
     Char(char),
+}
+
+/// Does `1;modifiers[:event]` of an arrow include `Ctrl`?
+fn ctrl(parameters: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(parameters);
+    text.split(';')
+        .nth(1)
+        .and_then(|modifiers| modifiers.split(':').next())
+        .and_then(|modifiers| modifiers.parse::<u32>().ok())
+        .is_some_and(|modifiers| modifiers.saturating_sub(1) & 4 != 0)
 }
 
 /// Reads the first key and returns the rest. Unknown sequences, such as mouse
@@ -267,6 +280,8 @@ pub fn next_key(mut bytes: &[u8]) -> Option<(Key, &[u8])> {
                             bytes = after;
                             continue;
                         }
+                        b'A' if ctrl(parameters) => Key::CtrlUp,
+                        b'B' if ctrl(parameters) => Key::CtrlDown,
                         b'A' => Key::Up,
                         b'B' => Key::Down,
                         b'C' => Key::Right,
@@ -465,5 +480,13 @@ mod tests {
         );
         assert_eq!(all(b"\x1b"), [Key::Escape]);
         assert_eq!(all(b"\x1b[<0;3;4M\x1b[M !!x"), [Key::Char('x')]);
+    }
+
+    #[test]
+    fn ctrl_arrows_are_told_from_arrows() {
+        assert_eq!(next_key(b"\x1b[1;5B"), Some((Key::CtrlDown, &b""[..])));
+        assert_eq!(next_key(b"\x1b[1;5:1A"), Some((Key::CtrlUp, &b""[..])));
+        assert_eq!(next_key(b"\x1b[1;2B"), Some((Key::Down, &b""[..])));
+        assert_eq!(next_key(b"\x1b[A"), Some((Key::Up, &b""[..])));
     }
 }

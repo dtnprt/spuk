@@ -515,6 +515,31 @@ impl Client {
         Ok(())
     }
 
+    /// Goes to the session while the menu stays open on top of it.
+    fn peek(&mut self, id: &str) -> Result<()> {
+        // Attach first: if that fails, nothing changes.
+        let link = Link::open(id, self.link.serial + 1, &self.events)?;
+        self.leave()?;
+        let previous = std::mem::replace(&mut self.link, link).info.id.clone();
+        self.visited.retain(|seen| *seen != previous && seen != id);
+        self.visited.push(previous);
+        self.killed = false;
+        self.enter()?;
+        if let Some(menu) = &mut self.menu {
+            // What the old session printed does not belong to the new one. The
+            // terminal is on an alternate screen either way, which closing the
+            // menu leaves; the session paints its picture afterwards.
+            menu.held.clear();
+            menu.background.clear();
+            menu.over_fullscreen = false;
+            menu.overlay.set_current(id);
+        }
+        if !self.link.info.outdated {
+            self.link.send(Message::Redraw);
+        }
+        Ok(())
+    }
+
     /// The picture of the session has arrived: as background of the menu or, after
     /// closing it over a full screen program, to restore that program.
     fn screen(&mut self, bytes: Vec<u8>) -> io::Result<()> {
@@ -600,6 +625,7 @@ impl Client {
             Outcome::Kill(id) => session::kill(&id),
             Outcome::Switch(id) if id == current => return Ok(self.close_menu()?),
             Outcome::Switch(id) => self.switch(&id),
+            Outcome::Peek(id) => self.peek(&id),
             Outcome::New(name) => self.new_from_menu(name.as_deref()),
             Outcome::Rename(id, name) => session::rename(&id, &name).and_then(|()| {
                 if id == current {
@@ -663,6 +689,20 @@ impl Client {
             self.pressed = split.prefix.to_vec();
             self.open_menu()?;
             bytes = split.after;
+        }
+        // The prefix key in the menu goes on to the next session.
+        if let Some(menu) = self.menu.as_mut().filter(|menu| !menu.fresh)
+            && let Some(split) = split_prefix(bytes, self.prefix)
+            && next_key(split.before).is_none()
+        {
+            bytes = split.after;
+            let outcome = menu.overlay.neighbour(false);
+            if let Some(outcome) = outcome {
+                self.act(outcome)?;
+            }
+            if bytes.is_empty() {
+                return Ok(self.draw_menu()?);
+            }
         }
         if let Some(menu) = self.menu.as_mut().filter(|menu| menu.fresh) {
             let again =
