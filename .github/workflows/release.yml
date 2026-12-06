@@ -23,7 +23,7 @@ jobs:
           - { os: ubuntu-24.04-arm, arch: aarch64, deb: arm64 }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: The tag has to name the version
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       - run: rustup target add ${{ matrix.arch }}-unknown-linux-musl
@@ -36,7 +36,7 @@ jobs:
           file=spuk_${version}_${{ matrix.deb }}.deb
           cp target/deb/spuk_*_${{ matrix.deb }}.deb "target/dist/$file"
           cd target/dist && sha256sum "$file" > "$file.sha256"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-${{ matrix.arch }}
           path: target/dist/*
@@ -45,7 +45,7 @@ jobs:
     needs: test
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build without further libraries
         shell: bash
         env:
@@ -53,7 +53,7 @@ jobs:
         run: |
           cargo build --release --locked
           packaging/release/archive.sh target/release/spuk.exe x86_64-windows
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: target/dist/*
@@ -67,11 +67,11 @@ jobs:
     runs-on: macos-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup target add ${{ matrix.arch }}-apple-darwin
       - run: cargo build --release --locked --target ${{ matrix.arch }}-apple-darwin
       - run: packaging/release/archive.sh target/${{ matrix.arch }}-apple-darwin/release/spuk ${{ matrix.arch }}-macos
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-${{ matrix.arch }}
           path: target/dist/*
@@ -82,7 +82,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

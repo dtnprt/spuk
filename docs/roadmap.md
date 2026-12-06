@@ -49,7 +49,7 @@ To be done:
 - [ ] macOS: 4 of 25 end-to-end tests failed in pre.22 (`command_in_a_new_session`: program shown with its path; `a_session_is_operated_from_outside`: no working directory without `/proc`; `ctrl_space_opens_the_menu_unless_set_otherwise` and `keys_and_switches`: expected `od` output not found, probably its format). `vim_survives_menu_detach_and_resize` failed in pre.20 and passed in pre.22
 - [x] A terminal size of 0 rows or 0 columns counts as unknown and becomes 24x80 (`known_size()` in `daemon.rs`, used by the client and the daemon); tested with a 0x0 pseudo terminal
 - [ ] Working directory in the list on Windows
-- [ ] `CHANGELOG.md`; so far changes are only described in the release notes
-- [ ] Update the actions in the workflows (GitHub warns about Node.js 20 in `actions/checkout@v4`)
+- [x] `CHANGELOG.md`
+- [x] Actions in the workflows updated to versions on Node.js 24 (`checkout@v7`, `upload-artifact@v7`, `download-artifact@v8`); to be confirmed by the next CI run
 - [ ] Packages: AUR, winget, Scoop
 - [ ] Release 0.1.0 without `pre`
