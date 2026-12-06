@@ -26,7 +26,7 @@ const SEQUENCE_WAIT: Duration = Duration::from_millis(100);
 /// The size the shell sees, rows first.
 fn child_size() -> io::Result<(u16, u16)> {
     let (cols, rows) = terminal::size()?;
-    Ok((rows, cols))
+    Ok(crate::daemon::known_size(rows, cols))
 }
 
 pub fn show(bytes: &[u8]) -> io::Result<()> {

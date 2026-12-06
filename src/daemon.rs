@@ -75,7 +75,18 @@ struct Session {
     config: Config,
 }
 
+/// A size with 0 rows or columns means "unknown" (a pseudo terminal that was
+/// never sized); use 24x80 instead.
+pub fn known_size(rows: u16, cols: u16) -> (u16, u16) {
+    if rows == 0 || cols == 0 {
+        (24, 80)
+    } else {
+        (rows, cols)
+    }
+}
+
 fn pty_size(rows: u16, cols: u16) -> PtySize {
+    let (rows, cols) = known_size(rows, cols);
     PtySize {
         rows,
         cols,
@@ -116,6 +127,7 @@ pub fn run(rows: u16, cols: u16, name: Option<String>, command: &[OsString]) -> 
 }
 
 fn serve(claim: Claim, name: String, rows: u16, cols: u16, argv: &[OsString]) -> Result<()> {
+    let (rows, cols) = known_size(rows, cols);
     let Claim {
         id,
         number,
@@ -414,6 +426,7 @@ fn handle(session: &Session, mut stream: Stream) {
 }
 
 fn attach(session: &Session, mut stream: Stream, rows: u16, cols: u16) {
+    let (rows, cols) = known_size(rows, cols);
     let (Ok(mut output), Ok(control)) = (stream.try_clone(), stream.try_clone()) else {
         return;
     };
@@ -633,6 +646,7 @@ fn kill(session: &Session) {
 }
 
 fn resize(session: &Session, rows: u16, cols: u16) {
+    let (rows, cols) = known_size(rows, cols);
     session.state.lock().unwrap().terminal.resize(rows, cols);
     resize_pty(session, rows, cols);
 }

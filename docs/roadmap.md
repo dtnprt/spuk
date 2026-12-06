@@ -47,7 +47,7 @@ To be tried out:
 To be done:
 
 - [ ] macOS: 4 of 25 end-to-end tests failed in pre.22 (`command_in_a_new_session`: program shown with its path; `a_session_is_operated_from_outside`: no working directory without `/proc`; `ctrl_space_opens_the_menu_unless_set_otherwise` and `keys_and_switches`: expected `od` output not found, probably its format). `vim_survives_menu_detach_and_resize` failed in pre.20 and passed in pre.22
-- [ ] A terminal size of 0 rows or 0 columns is taken over unchanged: started without a real terminal (for example `ssh host 'setsid script -qfc "spuk -S name cmd" /dev/null'`, whose pseudo terminal is 0x0) the daemon runs with `--daemon 0 0`, and the first output lands in the saved screen at zero width, one character per line. Whoever attaches later sees that until the screen is redrawn. Fix: treat a size with 0 as unknown and use a fallback (24x80, or the size of the first client that attaches) in `child_size()` in `client.rs`, when creating the session and in `pty_size()` in `daemon.rs`; add an end-to-end test that starts a session under a 0x0 pseudo terminal. Workaround: `stty rows 40 cols 120` before `spuk`
+- [x] A terminal size of 0 rows or 0 columns counts as unknown and becomes 24x80 (`known_size()` in `daemon.rs`, used by the client and the daemon); tested with a 0x0 pseudo terminal
 - [ ] Working directory in the list on Windows
 - [ ] `CHANGELOG.md`; so far changes are only described in the release notes
 - [ ] Update the actions in the workflows (GitHub warns about Node.js 20 in `actions/checkout@v4`)

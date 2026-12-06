@@ -119,7 +119,11 @@ struct Terminal {
 
 impl Terminal {
     fn start(runtime: &Path, args: &[&str]) -> Self {
-        let pair = native_pty_system().openpty(size(30, 100)).unwrap();
+        Self::start_sized(runtime, args, size(30, 100))
+    }
+
+    fn start_sized(runtime: &Path, args: &[&str], terminal: PtySize) -> Self {
+        let pair = native_pty_system().openpty(terminal).unwrap();
         let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_spuk"));
         command.args(args);
         command.env("XDG_RUNTIME_DIR", runtime);
@@ -228,6 +232,15 @@ fn passthrough_size_and_exit_code() {
     terminal.expect("\x1b]30;%d : %n\x07");
     assert_eq!(terminal.exit_code(), 7);
     runtime.wait_for_list("No sessions.\n");
+}
+
+#[test]
+fn a_terminal_without_a_size_gets_the_usual_one() {
+    let runtime = Runtime::new("z0");
+    let mut terminal = Terminal::start_sized(&runtime.0, &["-S", "blind"], size(0, 0));
+    terminal.expect("$ ");
+    terminal.send("stty size\r");
+    terminal.expect("24 80");
 }
 
 #[test]
