@@ -56,7 +56,7 @@ The session ends with the command. The command is started directly, not through 
     │ d detach   k kill   s save   n new   / filter   1-9,0 switch   │
     ╰────────────────────────────────────────────────────────────────╯
 
-`Ctrl+Space` again in the menu, or `Ctrl+↓`, goes on to the next session, `Ctrl+↑` to the previous one. The menu stays open over the session, so its screen shows through; `Esc` closes the menu there. Sessions that another terminal shows are skipped. (Pressed twice at once, `Ctrl+Space` still jumps to the previous session.)
+`Ctrl+Space` again in the menu, or `Ctrl+↓`, goes on to the next session, `Ctrl+↑` to the previous one. The menu stays open over the session, so its screen shows through; `Esc` closes the menu there. Sessions that another terminal shows are skipped.
 
 The menu opens with the session it was opened in selected, which carries a green `current` label. The keys `d`, `k` and `s` always mean that session, whatever is selected in the list.
 

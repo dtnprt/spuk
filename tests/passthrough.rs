@@ -1084,25 +1084,24 @@ fn watching_changes_nothing() {
 }
 
 #[test]
-fn the_prefix_twice_goes_back_and_forth() {
+fn the_prefix_in_the_menu_goes_on_and_the_menu_stays() {
     let runtime = Runtime::new("v");
     let mut terminal = runtime.spuk(&["-S", "one"]);
     terminal.expect("$ ");
+    // Alone, there is nowhere to go.
     terminal.send("\x01\x01");
-    terminal.expect("no previous session");
+    terminal.expect("There is no other session");
     terminal.send("n");
     terminal.expect("SPUK 2");
     terminal.expect("$ ");
-    terminal.send("\x01");
-    terminal.expect(" SPUK ");
-    terminal.send("\x01");
-    terminal.expect("SPUK 1 one");
     terminal.send("\x01\x01");
+    terminal.expect("SPUK 1 one");
+    terminal.send("\x01");
     terminal.expect("SPUK 2");
-    // After another key the prefix means nothing special.
-    terminal.send("\x01\x1b[B\x01q");
-    terminal.expect("\x1b[?1049l");
     runtime.wait_for_list("one\tdetached\n2\tattached\n");
+    // Still in the menu: q closes it.
+    terminal.send("q");
+    terminal.expect("\x1b[?1049l");
     // Filtering and Enter.
     terminal.send("\x01/one\r");
     terminal.expect("SPUK 1 one");

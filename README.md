@@ -89,7 +89,7 @@ cargo install --git https://github.com/dtnprt/spuk
 | `1` to `9`, `0` | switch to session 1 to 9 or 10 |
 | `s` | save the scrollback into a file |
 | `/` | filter the list |
-| `Ctrl+Space` | switch to the previous session |
+| `Ctrl+Space`, `Ctrl+↓` / `Ctrl+↑` | next / previous session, the menu stays open |
 
 More orders for scripts, notifications and further settings are in [Usage](docs/usage.md#operating-a-session-from-outside). Another key can be set in `~/.spuk.conf`, for example the one of screen with `prefix = ctrl+a`, see [Usage](docs/usage.md#settings).
 

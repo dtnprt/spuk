@@ -345,9 +345,6 @@ impl Drop for Link {
 /// An open overlay.
 struct Menu {
     overlay: Overlay,
-    /// No key has been pressed in it yet: the prefix key now means the previous
-    /// session.
-    fresh: bool,
     /// The session was in full screen mode: the menu is drawn over it, and the
     /// picture has to be restored afterwards.
     over_fullscreen: bool,
@@ -429,7 +426,6 @@ impl Client {
         }
         self.menu = Some(Menu {
             overlay,
-            fresh: true,
             over_fullscreen,
             held: Vec::new(),
             background: Vec::new(),
@@ -690,8 +686,8 @@ impl Client {
             self.open_menu()?;
             bytes = split.after;
         }
-        // The prefix key in the menu goes on to the next session.
-        if let Some(menu) = self.menu.as_mut().filter(|menu| !menu.fresh)
+        // The prefix key in the menu goes on to the next session and keeps the menu.
+        if let Some(menu) = self.menu.as_mut()
             && let Some(split) = split_prefix(bytes, self.prefix)
             && next_key(split.before).is_none()
         {
@@ -704,42 +700,12 @@ impl Client {
                 return Ok(self.draw_menu()?);
             }
         }
-        if let Some(menu) = self.menu.as_mut().filter(|menu| menu.fresh) {
-            let again =
-                split_prefix(bytes, self.prefix).is_some_and(|s| next_key(s.before).is_none());
-            if again {
-                menu.fresh = false;
-                return self.previous_session();
-            }
-            // Released keys are no key.
-            menu.fresh = next_key(bytes).is_none();
-        }
         let outcome = self
             .menu
             .as_mut()
             .and_then(|menu| menu.overlay.input(bytes));
         if let Some(outcome) = outcome {
             self.act(outcome)?;
-        }
-        Ok(self.draw_menu()?)
-    }
-
-    /// Back to the session shown before this one.
-    fn previous_session(&mut self) -> Result<()> {
-        let sessions = session::all()?;
-        let previous = self
-            .visited
-            .iter()
-            .rev()
-            .find(|id| sessions.iter().any(|s| &s.id == *id))
-            .cloned();
-        match previous {
-            Some(id) => self.act(Outcome::Switch(id))?,
-            None => {
-                if let Some(menu) = &mut self.menu {
-                    menu.overlay.message = "There is no previous session.".to_owned();
-                }
-            }
         }
         Ok(self.draw_menu()?)
     }

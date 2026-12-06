@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `Ctrl+Space` in the menu always goes to the next session and keeps the menu open; pressing it twice no longer jumps to the previous session and closes the menu
+
 Releases are listed with the newest first. The release notes on GitHub describe the whole feature set of each pre-release; this file lists what changed from one to the next.
 
 ## 0.1.0-pre.24 (2026-12-06)
