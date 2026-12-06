@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-pre.25 (2026-12-06)
 
 - `Ctrl+Space` in the menu always goes to the next session and keeps the menu open; pressing it twice no longer jumps to the previous session and closes the menu
 
