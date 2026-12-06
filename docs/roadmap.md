@@ -48,6 +48,7 @@ To be done:
 
 - [ ] macOS: 4 of 25 end-to-end tests failed in pre.22 (`command_in_a_new_session`: program shown with its path; `a_session_is_operated_from_outside`: no working directory without `/proc`; `ctrl_space_opens_the_menu_unless_set_otherwise` and `keys_and_switches`: expected `od` output not found, probably its format). `vim_survives_menu_detach_and_resize` failed in pre.20 and passed in pre.22
 - [x] A terminal size of 0 rows or 0 columns counts as unknown and becomes 24x80 (`known_size()` in `daemon.rs`, used by the client and the daemon); tested with a 0x0 pseudo terminal
+- [ ] Windows tests that fail now and then in CI at `tests/windows.rs:156` (`a_session_is_operated_from_outside_and_watched`, `ctrl_c_ends_a_command_run_directly`); they passed in the release run of the same commit
 - [ ] Working directory in the list on Windows
 - [x] `CHANGELOG.md`
 - [x] Actions in the workflows updated to versions on Node.js 24 (`checkout@v7`, `upload-artifact@v7`, `download-artifact@v8`); to be confirmed by the next CI run
